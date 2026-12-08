@@ -52,7 +52,8 @@ Launch phy for manual curation, or let **Bombcell** do the heavy lifting:
 tune thresholds with a live preview of how many units pass, eyeball the metric
 histograms, and label good / noise / MUA in a couple of clicks. Sorted a
 concatenated recording? One button splits the result back into per-session
-spike trains, with each session's events attached.
+spike trains, with each session's events attached. **SLAy** proposes merges for
+units the sorter split in two, with a card per proposal and one-click apply or undo.
 
 
 ![Curation unit labels](./neuropyguin/assets/screenshots/04_curation_units.png)
@@ -418,6 +419,61 @@ SpikeGLX-named run, so the whole pipeline treats it like any SpikeGLX recording:
   symlink (Linux) or a full copy is made, and the log says which.
 - Non-Neuropixels streams (e.g. the Intan acquisition board) are listed as skipped.
 
+## 🔀 SLAy: find units that were split in two
+
+Spike sorters sometimes give one neuron two (or more) cluster ids. **SLAy**
+([Koukuntla et al., 2025](https://www.biorxiv.org/content/10.1101/2025.06.20.660590v1))
+looks for these pairs with three numbers: how similar the waveforms are (a small
+autoencoder trained on your recording, or plain template distance), whether the two
+units fire together like one cell (cross-correlogram structure), and whether
+joining them would break the refractory period. NeuroPyGuiN runs it in three places:
+
+- **Curation > SLAy**: set up the environment, tune the settings, run it on the
+  selected folders, then review the proposed merge groups next to their waveform
+  and cross-correlogram cards. Tick the groups you trust and press *Apply*, or open
+  the folder in phy instead.
+- **Preprocessing > Settings > Pipeline steps > SLAy auto-merge**: an optional last
+  step after py_bombcell (off by default). It shares the settings with the Curation page.
+- **The terminal**: `curate slay`, `slay-apply`, `slay-undo`, `slay-summary`,
+  `slay-settings`, `slay-setup`, and `--with slay` (plus `--slay-param name=value`)
+  on `preprocess run`.
+
+**It runs in its own environment.** SLAy needs Python 3.11, SpikeInterface 0.106
+and a recent PyTorch, which would clash with the app's own packages. One click on
+*Curation > SLAy > Set up environment* (or `python main.py curate slay-setup`)
+creates a `slay` env with conda or the installer's micromamba, using the CUDA 12.8
+PyTorch build (RTX 20xx to 50xx; choose CUDA 12.6 for GTX 10xx, or CPU). By hand:
+
+```bash
+conda create -n slay -c conda-forge python=3.11 -y
+conda run -n slay python -m pip install "torch>=2.9" --index-url https://download.pytorch.org/whl/cu128
+conda run -n slay python -m pip install slay==0.1.0b1
+```
+
+The app finds `envs/slay` automatically; set `NPG_SLAY_PYTHON` (or *Choose Python...*)
+for any other location.
+
+**Suggest first, apply when you trust it.** The default only writes proposals into
+`<ks folder>/slay/`: `slay_merge_groups.csv`, `slay_candidate_pairs.csv` (every pair
+with its scores), `slay_units.csv`, a summary figure and the merge cards (PDF, PNG,
+SVG), plus a `slay_group` column that phy shows next to each cluster. *Apply*
+behaves like a phy merge: each group gets a new cluster id in `spike_clusters.npy`,
+`cluster_group.tsv` follows, and spikes of the merged unit that sit closer than
+5/30 ms to each other (double detections) move to a separate noise cluster instead
+of being deleted. The original files are backed up to `slay/backup_before_apply`
+first, *Undo* restores them, and py_bombcell is recomputed so its labels match the
+new ids. Nothing else is modified: `spike_times.npy`, templates and the binary stay
+as they are. SLAy reads the binary through an in-memory copy that is band-passed
+and median-referenced only when nothing says the file is already filtered (a CatGT
+run with `-apfilter`, or `hp_filtered = True` in `params.py`).
+
+**What it cannot do.** SLAy decides from waveforms *and* from spikes that overlap in
+time. A neuron that the sorter split because the probe drifted (one id before the
+drift, another after) has no overlapping spikes, so its cross-correlogram is empty
+and SLAy will not merge it, however similar the waveforms are. Review those in phy.
+SLAy also follows its authors' advice to leave noise and MUA units out, so run
+py_bombcell first for the best result.
+
 ## ⌨️ Drive it from the terminal
 
 Every workflow in the window is also a command. Launching with no arguments still
@@ -434,7 +490,7 @@ The command groups mirror the tabs:
 | Group | Covers | Examples |
 | --- | --- | --- |
 | `preprocess` | Preprocessing tab | `discover`, `validate`, `runs`, `plan`, `run`, `concat`, `split`, `build-catgt`, `build-tprime`, `steps`, `show-config` |
-| `curate` | Curation tab | `phy`, `bombcell`, `bombcell-gui`, `labels`, `label`, `thresholds`, `sync-phy`, `figures` |
+| `curate` | Curation tab | `phy`, `bombcell`, `bombcell-gui`, `labels`, `label`, `thresholds`, `sync-phy`, `figures`, `slay`, `slay-apply`, `slay-undo`, `slay-summary`, `slay-settings`, `slay-setup` |
 | `postproc` | Post Processing tab | `info`, `units`, `export-units`, `export-figures`, `psth`, `correlogram`, `npyx`, `network`, `c4`, `celltype`, `figure`, `events` |
 | `histology` | Histology tab | `status`, `prep`, `match`, `build-ccf`, `align`, `export`, `alf`, `xyz`, `channels`, `pipeline`, `propose`, `finalize`, `gui`, `atlas-info` |
 | `doctor` / `tools` / `config` | Help menu, installer, Settings | `doctor`, `tools list`, `tools install`, `config get/set/export/import` |
@@ -450,8 +506,9 @@ python main.py preprocess plan     D:/rawData/mouse01 --output-root I:/processed
 # GUI is configured with, so usually only the input needs naming.
 python main.py preprocess run D:/rawData/mouse01 --steps catgt,kilosort,quality_metrics
 
-# Quality metrics, labels, and phy
+# Quality metrics, labels, oversplit units, and phy
 python main.py curate bombcell I:/processedData/mouse01/day1/spike_sorting/imec0_ks4
+python main.py curate slay     I:/processedData/mouse01/day1/spike_sorting/imec0_ks4
 python main.py curate phy      I:/processedData/mouse01/day1/spike_sorting/imec0_ks4
 
 # Analyse and export
@@ -524,6 +581,15 @@ Automated quality metrics and unit classification use Bombcell:
 - Fabre, J. M. J., van Beest, E. H., Peters, A. J., Carandini, M., & Harris, K. D. (2023). *Bombcell: automated curation and cell classification of spike-sorted electrophysiology data.* Zenodo. https://doi.org/10.5281/zenodo.8172821
 
 Repository: https://github.com/Julie-Fabre/bombcell
+
+### SLAy (S. Koukuntla et al.)
+
+Detection of oversplit units (Curation > SLAy and the optional pipeline step) uses SLAy,
+installed separately from PyPI into its own environment (GPL-3.0):
+
+- Koukuntla, S., Deweese, T., Cheng, A., Mildren, R., Lawrence, A., Graves, A., Cullen, K. E., Colonell, J., Harris, T. D., & Charles, A. S. (2025). *SLAy-ing errors in high-density electrophysiology spike sorting.* bioRxiv. https://doi.org/10.1101/2025.06.20.660590
+
+Repository: https://github.com/saikoukunt/SLAy
 
 ### AP_histology (P. Shamash, A. Peters et al.)
 

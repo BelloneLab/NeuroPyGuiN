@@ -41,6 +41,13 @@ from ..preprocessing import (
 from ..flow_layout import FlowLayout
 from ..openephys import discover_openephys_recordings, is_openephys_staged_bin, stage_openephys_recording
 from ..side_nav import SideNavStack
+from ..slay_env import describe_slay_environment
+from ..slay_settings_dialog import (
+    SlaySettingsDialog,
+    load_slay_settings,
+    save_slay_settings,
+    stored_slay_python,
+)
 from ..string_builders import (
     CatGTSetupDialog,
     build_catgt_command_preview,
@@ -908,6 +915,16 @@ class PreprocessingTab(QtWidgets.QWidget):
         self.ck_wvf = QtWidgets.QCheckBox("Mean Waveforms")
         self.ck_qm = QtWidgets.QCheckBox("Quality Metrics")
         self.ck_pybomb = QtWidgets.QCheckBox("py_bombcell")
+        self.ck_slay = QtWidgets.QCheckBox("SLAy auto-merge")
+        self.ck_slay.setToolTip(
+            "Optional curation step, run last: SLAy (Koukuntla et al. 2025) finds units that one neuron "
+            "was split into, from waveform similarity and cross-correlograms. It runs in its own Python "
+            "3.11 environment (set it up once in Curation > SLAy). By default it only suggests merges "
+            "(CSV, figures and a 'slay_group' column in phy); applying them is opt-in and undoable."
+        )
+        self.btn_slay_settings = QtWidgets.QPushButton("SLAy settings...")
+        self.btn_slay_settings.setProperty("role", "ghost")
+        self.btn_slay_settings.setToolTip("SLAy parameters (shared with Curation > SLAy).")
 
         self.ck_catgt.setChecked(True)
         self.ck_ks.setChecked(True)
@@ -929,6 +946,13 @@ class PreprocessingTab(QtWidgets.QWidget):
         modules_row = QtWidgets.QVBoxLayout()
         for w in [self.ck_catgt, self.ck_catgt_extract_only, self.ck_ks, self.ck_post, self.ck_noise, self.ck_wvf, self.ck_qm, self.ck_pybomb, self.ck_tprime]:
             modules_row.addWidget(w)
+        slay_row = QtWidgets.QHBoxLayout()
+        slay_row.setContentsMargins(0, 0, 0, 0)
+        slay_row.setSpacing(8)
+        slay_row.addWidget(self.ck_slay, 0)
+        slay_row.addWidget(self.btn_slay_settings, 0)
+        slay_row.addStretch(1)
+        modules_row.addLayout(slay_row)
 
         self.cb_ks_ver = QtWidgets.QComboBox()
         self.cb_ks_ver.addItems(["4", "3.0", "2.5", "2.0"])
@@ -1636,8 +1660,11 @@ class PreprocessingTab(QtWidgets.QWidget):
             self.ck_wvf,
             self.ck_qm,
             self.ck_pybomb,
+            self.ck_slay,
         ]:
             checkbox.toggled.connect(lambda _checked=False: self._persist_settings())
+        self.ck_slay.toggled.connect(self._on_slay_toggled)
+        self.btn_slay_settings.clicked.connect(self._open_slay_settings)
         self.ck_catgt_extract_only.toggled.connect(self._on_catgt_output_mode_changed)
         self.cb_ks_ver.currentTextChanged.connect(self._persist_settings)
         self.cb_catgt_output_streams.currentIndexChanged.connect(self._on_catgt_output_mode_changed)
@@ -2640,6 +2667,7 @@ class PreprocessingTab(QtWidgets.QWidget):
             "run_mean_waveforms": False,
             "run_quality_metrics": False,
             "run_pybombcell": False,
+            "run_slay": False,
         }
         targets = {self._normalized_path(b) for b in source_bins}
         matched: set[str] = set()
@@ -2694,6 +2722,9 @@ class PreprocessingTab(QtWidgets.QWidget):
             run_mean_waveforms=self.ck_wvf.isChecked(),
             run_quality_metrics=self.ck_qm.isChecked(),
             run_pybombcell=self.ck_pybomb.isChecked(),
+            run_slay=self.ck_slay.isChecked(),
+            slay_settings=load_slay_settings(self.settings),
+            slay_python=stored_slay_python(self.settings),
             ks_ver=self.cb_ks_ver.currentText(),
             gate_string=self.ed_gate.text().strip(),
             trigger_string=self.ed_trigger.text().strip(),
@@ -3196,6 +3227,8 @@ class PreprocessingTab(QtWidgets.QWidget):
             steps.append(("tprime", "TPrime"))
         if cfg.run_pybombcell:
             steps.append(("pybombcell", "py_bombcell"))
+        if getattr(cfg, "run_slay", False):
+            steps.append(("slay", "SLAy auto-merge"))
         return steps
 
     def _clear_step_status_panel(self) -> None:
@@ -3453,6 +3486,7 @@ class PreprocessingTab(QtWidgets.QWidget):
                 ("preproc/run_mean_waveforms", self.ck_wvf),
                 ("preproc/run_quality_metrics", self.ck_qm),
                 ("preproc/run_pybombcell", self.ck_pybomb),
+                ("preproc/run_slay", self.ck_slay),
             ]:
                 checkbox.setChecked(bool(self.settings.value(key, checkbox.isChecked(), type=bool)))
             raw_adv = str(self.settings.value("preproc/ks4_advanced_params_json", "{}"))
@@ -3516,6 +3550,7 @@ class PreprocessingTab(QtWidgets.QWidget):
             ("preproc/run_mean_waveforms", self.ck_wvf),
             ("preproc/run_quality_metrics", self.ck_qm),
             ("preproc/run_pybombcell", self.ck_pybomb),
+            ("preproc/run_slay", self.ck_slay),
         ]:
             self.settings.setValue(key, checkbox.isChecked())
         self.settings.setValue("preproc/ks4_advanced_params_json", json.dumps(self._ks4_adv_params))
@@ -3615,6 +3650,28 @@ class PreprocessingTab(QtWidgets.QWidget):
     def is_busy(self) -> bool:
         """Return True while a queue run or a concatenation is in progress."""
         return bool(self._running or self._concatenating)
+
+    def _on_slay_toggled(self, checked: bool) -> None:
+        """Warn at once (not at the end of a long run) when SLAy cannot run."""
+        if not checked or self._restoring_settings:
+            return
+        status = describe_slay_environment(stored_slay_python(self.settings) or None)
+        if status["found"]:
+            self._append_log(f"SLAy step enabled: {status['message']}.")
+        else:
+            self._append_log(
+                "SLAy step enabled, but the SLAy environment was not found. Set it up in "
+                "Curation > SLAy > Set up environment, otherwise the step is skipped with a warning."
+            )
+
+    def _open_slay_settings(self) -> None:
+        """Edit the SLAy settings shared with Curation > SLAy."""
+        dlg = SlaySettingsDialog(load_slay_settings(self.settings), self, python_override=stored_slay_python(self.settings))
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return
+        save_slay_settings(self.settings, dlg.values())
+        self.settings.sync()
+        self._append_log("SLAy settings saved (shared with Curation > SLAy).")
 
     def _open_ks4_advanced(self) -> None:
         self._sync_visible_ks4_settings()

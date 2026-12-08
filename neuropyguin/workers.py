@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
@@ -267,10 +267,17 @@ class EcephysPipelineConfig:
     # "run_folder" (<output_root>/<run name>) or "exact" (output_root itself).
     # Defaulted so older callers that only set mirror_raw_hierarchy_output still work.
     output_layout: str = "mirror"
+    # Optional SLAy auto-merge curation (runs in its own Python 3.11 env, see
+    # neuropyguin.slay_runner). Off by default; settings are the normalised
+    # dict from slay_runner.normalize_slay_settings (empty = SLAy defaults).
+    run_slay: bool = False
+    slay_settings: Dict[str, object] = field(default_factory=dict)
+    # Explicit SLAy interpreter ("" = discover the env automatically).
+    slay_python: str = ""
 
 
 class EcephysPipelineWorker(QtCore.QRunnable):
-    """Drive the full CatGT -> Kilosort -> postprocessing -> TPrime -> bombcell pipeline for one recording."""
+    """Drive the full CatGT -> Kilosort -> postprocessing -> TPrime -> bombcell -> SLAy pipeline for one recording."""
 
     def __init__(self, job: Dict[str, str], cfg: EcephysPipelineConfig) -> None:
         super().__init__()
@@ -1428,7 +1435,7 @@ class EcephysPipelineWorker(QtCore.QRunnable):
 
             done = 0
             step_warnings: List[Dict[str, str]] = []
-            total = max(len(module_steps) + int(run_catgt_effective or run_catgt_extract_only) + int(run_tprime_effective) + int(self.cfg.run_pybombcell), 1)
+            total = max(len(module_steps) + int(run_catgt_effective or run_catgt_extract_only) + int(run_tprime_effective) + int(self.cfg.run_pybombcell) + int(self.cfg.run_slay), 1)
 
             def execute_step(step_key: str, step_label: str, fn, *, required: bool = True) -> bool:
                 nonlocal done
@@ -1681,6 +1688,7 @@ class EcephysPipelineWorker(QtCore.QRunnable):
                 or self.cfg.run_quality_metrics
                 or run_tprime_effective
                 or self.cfg.run_pybombcell
+                or self.cfg.run_slay
             ) and not self.cfg.run_kilosort
             if needs_existing_ks:
                 requested_ks_folder = ks_folder
@@ -1842,6 +1850,46 @@ class EcephysPipelineWorker(QtCore.QRunnable):
                     )
 
                 execute_step("pybombcell", "py_bombcell", _run_pybombcell_step, required=False)
+
+            if self.cfg.run_slay:
+                from .slay_runner import (
+                    normalize_slay_settings,
+                    read_phy_params,
+                    refresh_bombcell_after_relabel,
+                    run_slay_on_folder,
+                    slay_progress_from_line,
+                )
+
+                def _slay_filter_hint() -> str | None:
+                    """'none' when this run's CatGT pass high-passed the binary KS sorted."""
+                    if not (run_catgt_effective and "-apfilter" in effective_catgt_cmd.lower()):
+                        return None
+                    try:
+                        dat_path = str(read_phy_params(ks_folder).get("dat_path", ""))
+                    except Exception:
+                        return None
+                    return "none" if "_tcat" in Path(dat_path).name else None
+
+                def _slay_log(line: str) -> None:
+                    _safe_emit(self.signals.log, f"[{self.job['name']}] {line}")
+                    percent = slay_progress_from_line(line)
+                    if percent is not None:
+                        _safe_emit(self.signals.stepProgress, "slay", percent)
+
+                def _run_slay_step() -> None:
+                    payload = run_slay_on_folder(
+                        str(ks_folder),
+                        normalize_slay_settings(self.cfg.slay_settings),
+                        log_cb=_slay_log,
+                        preprocess_hint=_slay_filter_hint(),
+                        python=self.cfg.slay_python or None,
+                    )
+                    applied = payload.get("applied") or {}
+                    if int(applied.get("n_groups", 0) or 0) > 0:
+                        # py_bombcell labels describe the pre-merge ids; recompute them.
+                        refresh_bombcell_after_relabel(str(ks_folder), log_cb=_slay_log)
+
+                execute_step("slay", "SLAy auto-merge", _run_slay_step, required=False)
 
             _safe_emit(
                 self.signals.finished,

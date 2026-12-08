@@ -46,6 +46,7 @@ from ..pybombcell_integration import (
     summarize_saved_pybombcell_results,
 )
 from ..side_nav import SideNavStack
+from ..slay_panel import SlayPanel
 from ..workers import FunctionWorker
 
 
@@ -779,14 +780,26 @@ class CurationTab(QtWidgets.QWidget):
         log_layout.addLayout(log_header)
         log_layout.addWidget(self.log, 1)
 
+        # SLAy (automatic detection of oversplit units) lives in its own module;
+        # it shares the folder list, the log and the Phy launcher with this tab.
+        self.slay_panel = SlayPanel(
+            self.pool,
+            self.settings,
+            folders_provider=self._selected_ks_folders,
+            log_cb=self._log,
+            open_in_phy=self.open_ks_folder,
+            phy_running=lambda: self.phy_process.state() != QtCore.QProcess.NotRunning,
+        )
+
         main_sections = SideNavStack(
             "Sections",
-            "Switch between Phy launch, Bombcell review, and the curation log.",
+            "Switch between Phy launch, Bombcell review, SLAy auto-merge, and the curation log.",
             vertical_labels=True,
             compact_rail=True,
         )
         main_sections.add_page("Phy", _wrap_page(grp_phy, stretch=True))
         main_sections.add_page("Bombcell", _wrap_page(grp_bomb, stretch=True))
+        main_sections.add_page("SLAy", _wrap_page(self.slay_panel, stretch=True))
         main_sections.add_page("Log", _wrap_page(log_box, stretch=True))
         main_sections.setCurrentIndex(1)
         self._main_sections = main_sections
@@ -1206,6 +1219,9 @@ class CurationTab(QtWidgets.QWidget):
 
     def _on_folder_selection_changed(self) -> None:
         self._sync_selected_folder_fields(clear_metrics=True)
+        if hasattr(self, "slay_panel"):
+            selected = self._selected_ks_folders()
+            self.slay_panel.set_current_folder(selected[0] if selected else None)
 
     def _resolve_folder(self, target: QtWidgets.QLineEdit) -> Path:
         folder = Path(target.text().strip())
@@ -2247,7 +2263,8 @@ class CurationTab(QtWidgets.QWidget):
 
     def is_busy(self) -> bool:
         """Return True while any background curation worker is still running."""
-        return self._busy_count > 0
+        slay_busy = hasattr(self, "slay_panel") and self.slay_panel.is_busy()
+        return self._busy_count > 0 or slay_busy
 
     def _toggle_plot_detach(self, checked: bool) -> None:
         if checked:

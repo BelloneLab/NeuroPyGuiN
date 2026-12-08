@@ -3,7 +3,8 @@
 Launching phy on a sorted folder (with the bundled plugins installed and the
 cluster groups synced first), running py_bombcell quality metrics over one or
 many folders, reading back saved results, the lightweight threshold-based
-labeller, and opening the BombCell review GUI.
+labeller, opening the BombCell review GUI, and SLAy (automatic detection of
+oversplit units: run, apply, undo, summary, settings and environment setup).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from ._common import (
     load_json_file,
     open_in_file_manager,
     resolve_ks_folder,
+    run_with_reporter,
     write_json_file,
 )
 
@@ -321,6 +323,244 @@ def cmd_plugin(args, reporter: Reporter) -> int:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# SLAy (automatic detection of oversplit units)
+# ---------------------------------------------------------------------------
+
+
+def _slay_settings(args) -> Dict[str, Any]:
+    """Resolve SLAy settings: defaults < GUI settings < --settings file < --set < --apply.
+
+    Unknown names fail loudly, so a typo never silently runs the defaults.
+    """
+    import json
+
+    from ..slay_runner import normalize_slay_settings, slay_setting_keys, slay_settings_from_json
+
+    values: Dict[str, Any] = {}
+    if not getattr(args, "no_saved_settings", False):
+        from ._common import open_settings, setting_str
+
+        values.update(slay_settings_from_json(setting_str(open_settings(), "slay/settings_json", "")))
+    overrides: Dict[str, Any] = {}
+    if getattr(args, "settings", None):
+        overrides.update(load_json_file(args.settings))
+    for item in getattr(args, "set", None) or []:
+        if "=" not in item:
+            raise CommandError(f"--set expects name=value, got {item!r}")
+        name, _, raw = item.partition("=")
+        try:
+            overrides[name.strip()] = json.loads(raw)
+        except ValueError:
+            overrides[name.strip()] = raw
+    unknown = sorted(set(overrides) - set(slay_setting_keys()))
+    if unknown:
+        raise CommandError(
+            "Unknown SLAy settings: " + ", ".join(unknown)
+            + ". Run 'neuropyguin curate slay-settings' to list valid keys."
+        )
+    values.update(overrides)
+    if getattr(args, "apply", False):
+        values["action"] = "apply"
+    return normalize_slay_settings(values)
+
+
+def _slay_python(args) -> str | None:
+    """Interpreter from --python, else the one chosen in the GUI, else discovery."""
+    if getattr(args, "python", None):
+        return str(args.python)
+    if getattr(args, "no_saved_settings", False):
+        return None
+    from ._common import open_settings, setting_str
+
+    return setting_str(open_settings(), "slay/python", "") or None
+
+
+def cmd_slay(args, reporter: Reporter) -> int:
+    """Run SLAy on one or more Kilosort folders (suggest, or apply with --apply)."""
+    from ..slay_runner import describe_slay_settings, refresh_bombcell_after_relabel, run_slay_on_folder
+
+    folders = _resolve_folders(args.ks_folders, reporter)
+    settings = _slay_settings(args)
+    python = _slay_python(args)
+    reporter.log(f"SLAy on {len(folders)} folder(s): {describe_slay_settings(settings)}")
+
+    results: List[Dict[str, Any]] = []
+    for folder in folders:
+        try:
+            payload = run_slay_on_folder(str(folder), settings, log_cb=reporter.log, python=python)
+        except Exception as exc:  # noqa: BLE001 - one failure must not stop the batch
+            reporter.warn(f"SLAy failed on {folder}: {exc}")
+            results.append({"ok": False, "ks_folder": str(folder), "error": str(exc)})
+            continue
+        applied = payload.get("applied") or {}
+        if applied.get("n_groups") and not args.no_bombcell_refresh:
+            try:
+                refresh_bombcell_after_relabel(str(folder), log_cb=reporter.log)
+            except Exception as exc:  # noqa: BLE001
+                reporter.warn(f"py_bombcell refresh failed on {folder}: {exc}")
+        payload.pop("settings", None)
+        results.append(payload)
+
+    rows = [
+        {
+            "status": "ok" if r.get("ok") else "failed",
+            "groups": r.get("n_merge_groups", ""),
+            "units": r.get("n_units_in_groups", ""),
+            "applied": "yes" if r.get("applied") else ("" if not r.get("ok") else "no"),
+            "folder": r.get("ks_folder", ""),
+            "detail": r.get("error") or r.get("note") or "",
+        }
+        for r in results
+    ]
+    failed = sum(1 for r in results if not r.get("ok"))
+    reporter.emit(
+        {"results": results, "summary": {"total": len(results), "failed": failed}},
+        text=format_table(rows, ["status", "groups", "units", "applied", "folder", "detail"]),
+    )
+    return 1 if failed else 0
+
+
+def cmd_slay_apply(args, reporter: Reporter) -> int:
+    """Apply saved SLAy proposals (all, or the chosen group ids) like a phy merge."""
+    import pandas as pd
+
+    from ..slay_runner import apply_slay_merges, refresh_bombcell_after_relabel, slay_output_dir
+
+    folder = resolve_ks_folder(args.ks_folder)
+    table = slay_output_dir(folder) / "slay_merge_groups.csv"
+    if not table.is_file():
+        raise CommandError(f"No SLAy proposals in {folder}. Run 'neuropyguin curate slay' first.")
+    frame = pd.read_csv(table)
+    by_id = {
+        int(row.group_id): [int(u) for u in str(row.unit_ids).split(";") if u.strip()]
+        for row in frame.itertuples()
+    }
+    if args.groups:
+        wanted = [int(x) for x in str(args.groups).replace("G", "").replace("g", "").split(",") if x.strip()]
+        missing = [g for g in wanted if g not in by_id]
+        if missing:
+            raise CommandError(f"Unknown group id(s): {missing}. Available: {sorted(by_id)}")
+        groups = [by_id[g] for g in wanted]
+    else:
+        groups = list(by_id.values())
+    if not groups:
+        reporter.log("No merge groups to apply.")
+        reporter.emit({"ok": True, "n_groups": 0})
+        return 0
+    censor_ms = float(args.censor_ms) if args.censor_ms is not None else float(_slay_settings(args)["censor_ms"])
+    result = run_with_reporter(
+        reporter,
+        f"Applying {len(groups)} SLAy merge group(s) in {folder}",
+        lambda: apply_slay_merges(str(folder), groups, censor_ms=censor_ms, log_cb=reporter.log),
+    )
+    if not args.no_bombcell_refresh:
+        try:
+            refresh_bombcell_after_relabel(str(folder), log_cb=reporter.log)
+        except Exception as exc:  # noqa: BLE001
+            reporter.warn(f"py_bombcell refresh failed: {exc}")
+    reporter.emit(result)
+    return 0
+
+
+def cmd_slay_undo(args, reporter: Reporter) -> int:
+    """Restore the files saved before ``slay-apply`` (or an apply-mode run)."""
+    from ..slay_runner import refresh_bombcell_after_relabel, undo_slay_merges
+
+    folder = resolve_ks_folder(args.ks_folder)
+    result = run_with_reporter(
+        reporter,
+        f"Undoing SLAy merges in {folder}",
+        lambda: undo_slay_merges(str(folder), force=args.force, log_cb=reporter.log),
+    )
+    if not args.no_bombcell_refresh:
+        try:
+            refresh_bombcell_after_relabel(str(folder), log_cb=reporter.log)
+        except Exception as exc:  # noqa: BLE001
+            reporter.warn(f"py_bombcell refresh failed: {exc}")
+    reporter.emit(result)
+    return 0
+
+
+def cmd_slay_summary(args, reporter: Reporter) -> int:
+    """Report saved SLAy results: run parameters and the proposed merge groups."""
+    import pandas as pd
+
+    from ..slay_runner import slay_output_dir, summarize_slay_results
+
+    folder = resolve_ks_folder(args.ks_folder)
+    summary = summarize_slay_results(folder)
+    if not summary["has_results"]:
+        raise CommandError(f"No SLAy results in {folder}.")
+    if args.brief:
+        summary.pop("manifest", None)
+    table = slay_output_dir(folder) / "slay_merge_groups.csv"
+    frame = pd.read_csv(table) if table.is_file() else pd.DataFrame()
+    summary["groups"] = frame.to_dict(orient="records")
+    params = summary.get("merge_parameters") or {}
+    text = [
+        f"Folder      : {folder}",
+        f"Run         : {summary['finished_at']} ({summary.get('similarity_type', '?')} similarity)",
+        f"Parameters  : k1={params.get('k1', '?')}, k2={params.get('k2', '?')}, "
+        f"threshold={params.get('merge_threshold', '?')}",
+        f"Proposals   : {summary['n_merge_groups']} group(s), {summary['n_units_in_groups']} of "
+        f"{summary['n_units_analyzed']} units",
+        f"Applied     : {summary['applied_at'] or 'no'}",
+        "",
+    ]
+    rows = [
+        {
+            "group": f"G{int(r['group_id'])}",
+            "units": str(r["unit_ids"]).replace(";", "+"),
+            "spikes": r["n_spikes"],
+            "score": f"{float(r['min_final_metric']):.2f}",
+            "similarity": f"{float(r['mean_similarity']):.2f}",
+            "ccg": f"{float(r['mean_ccg_metric']):.2f}",
+            "refractory": f"{float(r['max_refractory_penalty']):.2f}",
+        }
+        for r in summary["groups"]
+    ]
+    text += format_table(rows, ["group", "units", "spikes", "score", "similarity", "ccg", "refractory"])
+    reporter.emit(summary, text=text)
+    return 0
+
+
+def cmd_slay_settings(args, reporter: Reporter) -> int:
+    """Print the effective SLAy settings and the accepted choices."""
+    from ..slay_runner import SLAY_CHOICES, slay_default_settings
+
+    effective = _slay_settings(args) if not args.defaults else slay_default_settings()
+    if args.save:
+        reporter.log(f"Wrote {write_json_file(args.save, effective)}")
+    payload = {"settings": effective, "choices": {k: list(v) for k, v in SLAY_CHOICES.items()}}
+    reporter.emit(payload)
+    return 0
+
+
+def cmd_slay_setup(args, reporter: Reporter) -> int:
+    """Create, repair or check the separate SLAy Python environment."""
+    import threading
+
+    from ..slay_env import describe_slay_environment, probe_slay_python, run_slay_env_setup
+
+    if args.check:
+        status = describe_slay_environment(_slay_python(args))
+        if status["found"]:
+            reporter.log(f"Probing {status['python']} (imports torch)...")
+            status["probe"] = probe_slay_python(str(status["python"]))
+        reporter.emit(status)
+        return 0 if status["found"] and (status.get("probe") or {}).get("ok") else 1
+
+    cancel = threading.Event()
+    try:
+        result = run_slay_env_setup(args.torch, log_cb=reporter.log, cancel_event=cancel)
+    except KeyboardInterrupt:
+        cancel.set()
+        raise CommandError("SLAy setup interrupted.")
+    reporter.emit(result)
+    return 0 if result.get("ok") else 1
+
+
 def register(subparsers) -> None:
     """Attach the ``curate`` command group to the top level parser."""
     group = subparsers.add_parser(
@@ -389,3 +629,59 @@ def register(subparsers) -> None:
     p = commands.add_parser("install-phy-plugin", help="Install or refresh the bundled phy plugins.")
     p.add_argument("--phy-home", help="Override the phy home directory.")
     p.set_defaults(func=cmd_plugin)
+
+    # -- SLAy -----------------------------------------------------------------
+    def slay_settings_args(parser) -> None:
+        parser.add_argument("--settings", metavar="PATH", help="JSON file with SLAy setting overrides.")
+        parser.add_argument("--set", action="append", metavar="NAME=VALUE", help="Single setting override. Repeatable.")
+        parser.add_argument(
+            "--no-saved-settings", action="store_true", help="Ignore the SLAy settings saved by the GUI."
+        )
+
+    p = commands.add_parser(
+        "slay",
+        help="Detect oversplit units with SLAy and propose (or apply) merges.",
+        description="Runs SLAy in its own Python environment. Writes slay/ outputs (CSV, figures, manifest) "
+        "and a slay_group column for phy. Nothing is relabelled unless --apply (or action=apply) is given.",
+    )
+    p.add_argument("ks_folders", nargs="+", help="One or more Kilosort output folders.")
+    slay_settings_args(p)
+    p.add_argument("--apply", action="store_true", help="Apply the merges after the run (backup first, undoable).")
+    p.add_argument("--python", help="Python executable of the SLAy environment.")
+    p.add_argument("--no-bombcell-refresh", action="store_true", help="Do not recompute py_bombcell after applying.")
+    p.set_defaults(func=cmd_slay)
+
+    p = commands.add_parser("slay-apply", help="Apply saved SLAy proposals like a phy merge.")
+    p.add_argument("ks_folder", help="Kilosort output folder.")
+    p.add_argument("--groups", help="Comma-separated group ids to apply (default: all), e.g. 1,3 or G1,G3.")
+    p.add_argument("--censor-ms", type=float, help="Duplicate-spike window inside merged units (ms).")
+    slay_settings_args(p)
+    p.add_argument("--no-bombcell-refresh", action="store_true", help="Do not recompute py_bombcell afterwards.")
+    p.set_defaults(func=cmd_slay_apply)
+
+    p = commands.add_parser("slay-undo", help="Restore the files saved before SLAy merges were applied.")
+    p.add_argument("ks_folder", help="Kilosort output folder.")
+    p.add_argument("--force", action="store_true", help="Undo even if phy saved edits after the apply.")
+    p.add_argument("--no-bombcell-refresh", action="store_true", help="Do not recompute py_bombcell afterwards.")
+    p.set_defaults(func=cmd_slay_undo)
+
+    p = commands.add_parser("slay-summary", help="Report saved SLAy results for a folder.")
+    p.add_argument("ks_folder", help="Kilosort output folder.")
+    p.add_argument("--brief", action="store_true", help="Omit the full manifest from the output.")
+    p.set_defaults(func=cmd_slay_summary)
+
+    p = commands.add_parser("slay-settings", help="Show the effective SLAy settings and valid choices.")
+    slay_settings_args(p)
+    p.add_argument("--defaults", action="store_true", help="Show SLAy's defaults instead of the effective values.")
+    p.add_argument("--save", metavar="PATH", help="Write the settings to a JSON file (usable with --settings).")
+    p.set_defaults(func=cmd_slay_settings)
+
+    p = commands.add_parser("slay-setup", help="Create, repair or check the SLAy Python environment.")
+    p.add_argument(
+        "--torch",
+        choices=["cu128", "cu126", "cu130", "cpu"],
+        help="PyTorch build (default: cu128 when an NVIDIA GPU answers, else cpu).",
+    )
+    p.add_argument("--check", action="store_true", help="Only report whether a working environment exists.")
+    p.add_argument("--python", help="Python executable to check instead of discovery.")
+    p.set_defaults(func=cmd_slay_setup)

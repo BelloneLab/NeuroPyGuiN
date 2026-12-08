@@ -572,6 +572,27 @@ def _check_c4() -> CheckResult:
     )
 
 
+def _check_slay(read: Callable[[str, str], str]) -> CheckResult:
+    """SLAy runs in its own Python 3.11 env; finding it is cheap (no torch import)."""
+    label = "SLAy auto-merge (separate env)"
+    try:
+        from .slay_env import SLAY_REQUIREMENT, describe_slay_environment
+
+        status = describe_slay_environment(read("slay/python", "") or None)
+    except Exception as exc:  # noqa: BLE001
+        return CheckResult("slay", "Curation", label, WARN, f"Could not probe the SLAy env: {exc}", OPTIONAL)
+    if status["found"]:
+        return CheckResult("slay", "Curation", label, OK, str(status["message"]), OPTIONAL)
+    return CheckResult(
+        "slay", "Curation", label, WARN,
+        "No SLAy environment found. Curation > SLAy and the pipeline's SLAy step stay unavailable; "
+        "everything else works.",
+        OPTIONAL,
+        fix=f"neuropyguin curate slay-setup   (or: pip install {SLAY_REQUIREMENT} in a Python 3.11 env "
+        "and set NPG_SLAY_PYTHON)",
+    )
+
+
 def _check_atlas(read: Callable[[str, str], str]) -> CheckResult:
     """The Allen CCF volumes are a large one-off download, not a pip package."""
     configured = read("histology/atlas_path", "")
@@ -750,6 +771,7 @@ def run_diagnostics(
                 ok_detail="cachecache, upsetplot, mtscomp present",
             ),
         ),
+        ("SLAy auto-merge", lambda: _check_slay(read)),
         ("C4 classifier", _check_c4),
         (
             "Histology imaging stack",

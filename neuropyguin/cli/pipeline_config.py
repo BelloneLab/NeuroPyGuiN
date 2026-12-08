@@ -44,6 +44,7 @@ PIPELINE_STEPS: tuple[str, ...] = (
     "mean_waveforms",
     "quality_metrics",
     "pybombcell",
+    "slay",
 )
 
 #: Human labels for ``preprocess steps`` and help text.
@@ -57,6 +58,7 @@ STEP_LABELS: Dict[str, str] = {
     "mean_waveforms": "Mean waveform extraction (C_Waves)",
     "quality_metrics": "Quality metrics computation",
     "pybombcell": "py_bombcell unit quality classification",
+    "slay": "SLAy detection of oversplit units (suggest or apply merges)",
 }
 
 #: Config fields holding a filesystem path, expanded to absolute form on build.
@@ -98,6 +100,11 @@ def default_pipeline_settings() -> Dict[str, Any]:
         "run_mean_waveforms": True,
         "run_quality_metrics": True,
         "run_pybombcell": True,
+        # SLAy is opt-in: it needs its own Python environment and, in "apply"
+        # mode, rewrites spike_clusters.npy (after a backup).
+        "run_slay": False,
+        "slay_settings": {},
+        "slay_python": "",
         # Run identity (per-file values are re-parsed from each bin name)
         "ks_ver": "4",
         "gate_string": "current",
@@ -224,6 +231,18 @@ def settings_pipeline_overrides(settings=None) -> Dict[str, Any]:
         except ValueError:
             pass  # a corrupt stored blob must not block a CLI run
 
+    # SLAy keeps its own settings blob (shared by the Preprocessing and
+    # Curation tabs); an unreadable blob degrades to the defaults.
+    raw_slay = setting_str(store, "slay/settings_json", "")
+    if raw_slay:
+        try:
+            parsed = json.loads(raw_slay)
+            if isinstance(parsed, dict):
+                out["slay_settings"] = parsed
+        except ValueError:
+            pass
+    put_str("slay_python", "slay/python")
+
     return out
 
 
@@ -328,6 +347,32 @@ def _apply_cli_overrides(values: Dict[str, Any], args) -> None:
                 advanced[name.strip()] = raw
         values["ks4_advanced_params"] = advanced
 
+    if getattr(args, "slay_python", None):
+        values["slay_python"] = str(args.slay_python)
+    if getattr(args, "slay_param", None):
+        # Repeatable ``--slay-param name=value``, validated against the known
+        # setting names so a typo fails loudly instead of being ignored.
+        import json
+
+        from ..slay_runner import slay_setting_keys
+
+        known = set(slay_setting_keys())
+        slay = dict(values.get("slay_settings") or {})
+        for item in args.slay_param:
+            if "=" not in item:
+                raise CommandError(f"--slay-param expects name=value, got {item!r}")
+            name, _, raw = item.partition("=")
+            name = name.strip()
+            if name not in known:
+                raise CommandError(
+                    f"Unknown SLAy setting {name!r}. Known: {', '.join(sorted(known))}"
+                )
+            try:
+                slay[name] = json.loads(raw)
+            except ValueError:
+                slay[name] = raw
+        values["slay_settings"] = slay
+
     steps = {step: bool(values[f"run_{step}"]) for step in PIPELINE_STEPS}
     steps = resolve_steps(
         steps,
@@ -395,6 +440,15 @@ def validate_config_for_run(cfg) -> List[str]:
         problems.append(f"TPrime folder is not a directory: {cfg.tprime_path or '(unset)'}")
     if (cfg.run_kilosort_postproc or cfg.run_mean_waveforms) and not Path(cfg.cwaves_path or "").is_dir():
         problems.append(f"C_Waves folder is not a directory: {cfg.cwaves_path or '(unset)'}")
+    if getattr(cfg, "run_slay", False):
+        from ..slay_env import describe_slay_environment
+
+        status = describe_slay_environment(getattr(cfg, "slay_python", "") or None)
+        if not status["found"]:
+            problems.append(
+                "SLAy is enabled but its environment was not found. "
+                "Run `neuropyguin curate slay-setup` or pass --slay-python."
+            )
     if not any(getattr(cfg, f"run_{step}") for step in PIPELINE_STEPS):
         problems.append("No pipeline steps are enabled. Use --steps to pick at least one.")
     if not str(cfg.output_root or "").strip():
@@ -498,6 +552,18 @@ def add_pipeline_arguments(parser) -> None:
         metavar="NAME=VALUE",
         help="Advanced Kilosort4 parameter override. Repeatable. Values are parsed as JSON.",
     )
+
+    slay = parser.add_argument_group("SLAy auto-merge (step 'slay')")
+    slay.add_argument(
+        "--slay-param",
+        action="append",
+        metavar="NAME=VALUE",
+        help=(
+            "SLAy setting override, e.g. action=apply or similarity_type=l2. "
+            "Repeatable. See `neuropyguin curate slay-settings` for the names."
+        ),
+    )
+    slay.add_argument("--slay-python", help="Python executable of the SLAy environment.")
 
     tools = parser.add_argument_group("external tools")
     tools.add_argument("--catgt-path", help="Folder containing the CatGT executable.")
