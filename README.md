@@ -29,6 +29,25 @@ project:
 
 > ### Preprocess and sort  ➜  Curate  ➜  Explore  ➜  Localize
 
+## Analysis workspace update
+
+Post Processing now includes a **Population** workspace for PCA, factor analysis,
+NEMBA representations, and continuous behavior decoding with held-out time
+blocks. Open a curated recording, choose units and an interval, then analyze.
+A behavior CSV can provide speed, position or another continuous variable on the
+same recording clock. [Setup, assumptions and exports](docs/POPULATION_ANALYSIS.md).
+
+Use **Ctrl+K** to find actions and analysis pages. The refreshed unit inspector,
+compact analysis navigation, collapsible settings and background PSTH/network
+jobs keep the figures central. **Export figure bundle** writes PDF, editable SVG,
+600 dpi PNG, available plotted data and settings, with 89/183 mm paper presets.
+Exported figures use white backgrounds independently of the application theme.
+
+Curation now separates **Recordings + Phy**, **Quality review**, **SLAy merges** and **Activity**.
+It preserves batch selections and prevents old labels from following a recording
+switch. Preprocessing protects active queues and retains failed recordings for
+retry. [Audit findings, benchmarks and validation](docs/WORKSPACE_AUDIT.md).
+
 ## ✨ Take the tour
 
 ### 1. Preprocessing: build a queue, press go
@@ -428,7 +447,7 @@ autoencoder trained on your recording, or plain template distance), whether the 
 units fire together like one cell (cross-correlogram structure), and whether
 joining them would break the refractory period. NeuroPyGuiN runs it in three places:
 
-- **Curation > SLAy**: set up the environment, tune the settings, run it on the
+- **Curation > SLAy merges**: set up the environment, tune the settings, run it on the
   selected folders, then review the proposed merge groups next to their waveform
   and cross-correlogram cards. Tick the groups you trust and press *Apply*, or open
   the folder in phy instead.
@@ -440,7 +459,7 @@ joining them would break the refractory period. NeuroPyGuiN runs it in three pla
 
 **It runs in its own environment.** SLAy needs Python 3.11, SpikeInterface 0.106
 and a recent PyTorch, which would clash with the app's own packages. One click on
-*Curation > SLAy > Set up environment* (or `python main.py curate slay-setup`)
+*Curation > SLAy merges > Set up environment* (or `python main.py curate slay-setup`)
 creates a `slay` env with conda or the installer's micromamba, using the CUDA 12.8
 PyTorch build (RTX 20xx to 50xx; choose CUDA 12.6 for GTX 10xx, or CPU). By hand:
 
@@ -584,7 +603,7 @@ Repository: https://github.com/Julie-Fabre/bombcell
 
 ### SLAy (S. Koukuntla et al.)
 
-Detection of oversplit units (Curation > SLAy and the optional pipeline step) uses SLAy,
+Detection of oversplit units (Curation > SLAy merges and the optional pipeline step) uses SLAy,
 installed separately from PyPI into its own environment (GPL-3.0):
 
 - Koukuntla, S., Deweese, T., Cheng, A., Mildren, R., Lawrence, A., Graves, A., Cullen, K. E., Colonell, J., Harris, T. D., & Charles, A. S. (2025). *SLAy-ing errors in high-density electrophysiology spike sorting.* bioRxiv. https://doi.org/10.1101/2025.06.20.660590

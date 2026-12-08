@@ -803,7 +803,7 @@ def run_slay_on_folder(
     interpreter = find_slay_python(python)
     if interpreter is None:
         raise RuntimeError(
-            "SLAy environment not found. Set it up from Curation > SLAy > Set up environment, "
+            "SLAy environment not found. Set it up from Curation > SLAy merges > Set up environment, "
             "run 'neuropyguin curate slay-setup', or set NPG_SLAY_PYTHON to a Python 3.11 env "
             f"with '{SLAY_REQUIREMENT}' installed."
         )

@@ -319,7 +319,7 @@ class SlaySettingsDialog(QtWidgets.QDialog):
         env_label = QtWidgets.QLabel(
             status["message"]
             if status["found"]
-            else "SLAy environment not found. Set it up from Curation > SLAy before running the pipeline step."
+            else "SLAy environment not found. Set it up from Curation > SLAy merges before running the pipeline step."
         )
         env_label.setObjectName("SectionHint")
         env_label.setWordWrap(True)

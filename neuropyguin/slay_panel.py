@@ -26,7 +26,6 @@ from typing import Callable, Dict, List, Optional
 import pandas as pd
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .side_nav import SideNavStack
 from .slay_env import TORCH_VARIANT_LABELS, describe_slay_environment, find_slay_python, probe_slay_python, run_slay_env_setup
 from .slay_figures import merge_card_pages
 from .slay_runner import (
@@ -202,10 +201,14 @@ class SlayPanel(QtWidgets.QWidget):
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.pages = SideNavStack(vertical_labels=True, compact_rail=True)
-        self.pages.add_page("Run", self._build_run_page())
-        self.pages.add_page("Settings", self._build_settings_page())
-        self.pages.add_page("Results", self._build_results_page())
+        # Same document-mode sub-tabs as the Quality review section.
+        self.pages = QtWidgets.QTabWidget()
+        self.pages.setDocumentMode(True)
+        self.pages.setUsesScrollButtons(True)
+        self.pages.setStyleSheet("QTabBar::tab { min-width: 0px; padding: 8px 10px; }")
+        self.pages.addTab(self._build_run_page(), "Run")
+        self.pages.addTab(self._build_settings_page(), "Settings")
+        self.pages.addTab(self._build_results_page(), "Results")
         self.pages.setCurrentIndex(0)
         outer.addWidget(self.pages, 1)
 
@@ -264,7 +267,7 @@ class SlayPanel(QtWidgets.QWidget):
         run_box, run_l = self._section("Run SLAy")
         run_l.addWidget(
             self._hint(
-                "Runs on the folders selected in the Phy page list. Suggest mode only writes proposals "
+                "Runs on the folders selected in the Recordings + Phy list. Suggest mode only writes proposals "
                 "(CSV tables, figures and a slay_group column for Phy). Apply mode also relabels "
                 "spike_clusters.npy like a Phy merge, after a backup, and can be undone."
             )
@@ -289,7 +292,7 @@ class SlayPanel(QtWidgets.QWidget):
         self.log_view.setReadOnly(True)
         self.log_view.setProperty("logView", True)
         self.log_view.setMaximumBlockCount(4000)
-        self.log_view.setPlaceholderText("SLAy output appears here (also copied to the Curation log).")
+        self.log_view.setPlaceholderText("SLAy output appears here (also copied to Curation > Activity).")
         self.log_view.setMinimumHeight(200)
         run_l.addWidget(self.log_view, 1)
         layout.addWidget(run_box, 1)
@@ -600,7 +603,7 @@ class SlayPanel(QtWidgets.QWidget):
         folders = list(self._folders_provider() or [])
         if not folders:
             QtWidgets.QMessageBox.information(
-                self, "No folder selected", "Select one or more Kilosort folders in the Phy page list first."
+                self, "No folder selected", "Select one or more Kilosort folders in the Recordings + Phy list first."
             )
             return
         values = load_slay_settings(self.settings)
@@ -698,7 +701,7 @@ class SlayPanel(QtWidgets.QWidget):
         folder = self._current_folder
         if not folder:
             self.lbl_folder.setText("No folder selected.")
-            self.lbl_summary.setText("Select a Kilosort folder in the Phy page list.")
+            self.lbl_summary.setText("Select a Kilosort folder in the Recordings + Phy list.")
             self.card.show_image(None, "")
             self._sync_buttons()
             return
