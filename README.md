@@ -64,8 +64,10 @@ and click its gear for that step's settings. CatGT, Kilosort and Kilosort
 postprocessing are locked at the top (a padlock says why), because every later step
 reads the files they write. The rest can run in any order, with one rule: Noise
 Templates must come before SLAy, since it looks templates up by cluster id and SLAy
-merges create new ids. A useful swap: put SLAy before the metrics and py_bombcell, so
-they describe the merged units. The order is saved with your settings and used by
+merges create new ids. You may put SLAy before the metrics and py_bombcell so they
+describe the merged units. Quality Metrics and py_bombcell have run that way on synthetic
+data, but Mean Waveforms has not yet run end to end after a merge, so check its output
+on your first real run. The order is saved with your settings and used by
 `preprocess run` too (`--step-order slay,pybombcell`; `preprocess steps` lists which
 steps can move). The py_bombcell gear edits the same thresholds as the Curation tab,
 and the pipeline step now uses them.

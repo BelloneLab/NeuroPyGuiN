@@ -148,8 +148,26 @@ def _panel_autoselect(ax, grid: Sequence[Mapping[str, float]], chosen: Mapping[s
         & np.isclose(frame["merge_threshold"].to_numpy(dtype=float), float(chosen.get("merge_threshold", np.nan))),
         dtype=bool,
     )
-    if pick.any():
-        ax.scatter(x[pick], y[pick], s=40, color=MERGED, edgecolors="white", linewidths=1.0, zorder=3, label="selected")
+    # SLAy can report no score (NaN) for the grid point it finally chose; a
+    # NaN dot would be invisible yet still listed in the legend, so say it.
+    scored = pick & np.isfinite(x) & np.isfinite(y)
+    if scored.any():
+        ax.scatter(x[scored], y[scored], s=40, color=MERGED, edgecolors="white", linewidths=1.0, zorder=3, label="selected")
+    elif chosen:
+        ax.text(
+            0.03,
+            0.88,
+            "selected: k1 {k1:g}, k2 {k2:g}\nthreshold {thr:g}\n(no grid score from SLAy)".format(
+                k1=float(chosen.get("k1", np.nan)),
+                k2=float(chosen.get("k2", np.nan)),
+                thr=float(chosen.get("merge_threshold", np.nan)),
+            ),
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=5.8,
+            color=INK_2,
+        )
     lim = max(1e-6, float(np.nanmax(np.r_[x, y, 0.0])))
     ax.plot([0, lim], [0, lim], color=INK_2, linewidth=0.6, linestyle=(0, (2, 2)), zorder=1)
     ax.set_xlabel("fraction of units merged")

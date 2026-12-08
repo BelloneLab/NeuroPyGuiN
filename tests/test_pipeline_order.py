@@ -238,3 +238,51 @@ def test_bombcell_gear_saves_the_settings_the_pipeline_uses(make_tab, monkeypatc
     )
     tab.step_board.card("pybombcell").btn_gear.click()
     assert tab._collect_cfg().pybombcell_settings["minAmplitude"] == 33.0
+
+
+def test_curation_keeps_folder_thresholds_but_adopts_card_edits(application, tmp_path, monkeypatch) -> None:
+    """Showing Curation must not replace a folder's thresholds with stored ones,
+    yet must pick up an edit made from the Preprocessing py_bombcell gear."""
+    from neuropyguin.tabs import curation_tab as curation
+
+    original_settings = QtCore.QSettings
+    monkeypatch.setattr(
+        QtCore, "QSettings", lambda *args: original_settings(str(tmp_path / "c.ini"), original_settings.IniFormat)
+    )
+    monkeypatch.setattr(curation, "summarize_saved_pybombcell_results", lambda *args, **kwargs: {})
+    tab = curation.CurationTab(QtCore.QThreadPool())
+    try:
+        # A folder's manifest thresholds, loaded in memory only (never stored).
+        tab._pybombcell_settings = {**tab._pybombcell_settings, "minAmplitude": 99}
+        tab.show(); application.processEvents(); tab.hide(); tab.show(); application.processEvents()
+        assert tab._pybombcell_settings["minAmplitude"] == 99
+
+        # The Preprocessing gear writes the shared key: Curation adopts it on show.
+        tab.hide()
+        tab.settings.setValue("curation/pybombcell_settings_json", json.dumps({"minAmplitude": 12}))
+        tab.show(); application.processEvents()
+        assert tab._pybombcell_settings["minAmplitude"] == 12
+    finally:
+        tab.close()
+        tab.deleteLater()
+        application.processEvents()
+
+
+def test_config_json_is_strict_and_round_trips_nan_thresholds(tmp_path: Path) -> None:
+    """py_bombcell's NaN thresholds must not leak bare NaN into --json output."""
+    import argparse
+    import math
+
+    from neuropyguin.cli.pipeline_config import build_pipeline_config, config_as_dict
+    from neuropyguin.pybombcell_integration import pybombcell_default_settings
+
+    settings = pybombcell_default_settings()
+    assert math.isnan(settings["ss_min"])  # the case that matters
+    snapshot = tmp_path / "cfg.json"
+    snapshot.write_text(json.dumps({"pybombcell_settings": {"ss_min": "__NaN__", "minAmplitude": 33}}))
+    args = argparse.Namespace(no_saved_settings=True, config=str(snapshot), steps=None, with_steps=None,
+                              without_steps=None, save_catgt_ap_bin=None, ks4_param=None)
+    cfg = build_pipeline_config(args)
+    assert math.isnan(cfg.pybombcell_settings["ss_min"]) and cfg.pybombcell_settings["minAmplitude"] == 33
+    text = json.dumps(config_as_dict(cfg), allow_nan=False)  # strict JSON: would raise on NaN
+    assert json.loads(text)["pybombcell_settings"]["ss_min"] == "__NaN__"

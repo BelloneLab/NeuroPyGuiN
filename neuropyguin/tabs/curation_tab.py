@@ -914,7 +914,7 @@ class CurationTab(QtWidgets.QWidget):
         except Exception as exc:
             QtWidgets.QMessageBox.warning(self, "Invalid py_bombcell default", str(exc))
             return False
-        self.settings.setValue("curation/pybombcell_settings_json", json.dumps(self._pybombcell_settings))
+        self._store_pybombcell_settings()
         self._populate_threshold_table_from_pybombcell_settings(self._pybombcell_settings)
         self._refresh_folder_item_texts()
         if not self.metrics_df.empty:
@@ -927,7 +927,7 @@ class CurationTab(QtWidgets.QWidget):
         self._pybombcell_settings = pybombcell_default_settings()
         self._populate_pybomb_defaults_table(self._pybombcell_settings)
         self._populate_threshold_table_from_pybombcell_settings(self._pybombcell_settings)
-        self.settings.setValue("curation/pybombcell_settings_json", json.dumps(self._pybombcell_settings))
+        self._store_pybombcell_settings()
         self._refresh_folder_item_texts()
         if not self.metrics_df.empty:
             self._recompute_preview()
@@ -1479,7 +1479,7 @@ class CurationTab(QtWidgets.QWidget):
     def _reset_thresholds(self) -> None:
         self._pybombcell_settings = pybombcell_default_settings()
         self._populate_pybomb_defaults_table(self._pybombcell_settings)
-        self.settings.setValue("curation/pybombcell_settings_json", json.dumps(self._pybombcell_settings))
+        self._store_pybombcell_settings()
         self._populate_threshold_table_from_pybombcell_settings(self._pybombcell_settings)
         self._refresh_metric_selector()
         self._recompute_preview()
@@ -1533,14 +1533,26 @@ class CurationTab(QtWidgets.QWidget):
         super().showEvent(event)
         self._reload_pybombcell_settings_if_changed()
 
+    def _store_pybombcell_settings(self) -> None:
+        """Save this tab's py_bombcell settings and remember what was stored."""
+        raw = json.dumps(self._pybombcell_settings)
+        self.settings.setValue("curation/pybombcell_settings_json", raw)
+        self._pybombcell_store_seen = raw
+
     def _reload_pybombcell_settings_if_changed(self) -> None:
-        """Adopt the stored py_bombcell settings when they differ from ours.
+        """Adopt the stored py_bombcell settings when someone else changed them.
 
         The Preprocessing tab's py_bombcell gear writes the same QSettings key.
         Without this, the copy held here would be written back by the next
-        edit in this tab and silently undo those changes.
+        edit in this tab and silently undo those changes. Only a change of the
+        *stored* text counts: opening a folder loads that folder's own
+        thresholds into memory without saving them, and those must survive a
+        tab switch.
         """
         raw = str(self.settings.value("curation/pybombcell_settings_json", "{}") or "{}")
+        if raw == getattr(self, "_pybombcell_store_seen", None):
+            return
+        self._pybombcell_store_seen = raw
         try:
             parsed = json.loads(raw)
         except ValueError:
@@ -1563,6 +1575,7 @@ class CurationTab(QtWidgets.QWidget):
 
     def _restore_settings(self) -> None:
         raw_settings = str(self.settings.value("curation/pybombcell_settings_json", "{}") or "{}")
+        self._pybombcell_store_seen = raw_settings
         try:
             parsed_settings = json.loads(raw_settings)
         except Exception:
@@ -1874,7 +1887,7 @@ class CurationTab(QtWidgets.QWidget):
         except Exception as exc:
             self._log(f"Invalid py_bombcell threshold setting: {exc}")
             return
-        self.settings.setValue("curation/pybombcell_settings_json", json.dumps(self._pybombcell_settings))
+        self._store_pybombcell_settings()
         self._populate_pybomb_defaults_table(self._pybombcell_settings)
         self._recompute_preview()
         if announce:

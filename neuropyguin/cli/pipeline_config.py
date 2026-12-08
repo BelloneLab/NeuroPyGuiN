@@ -507,7 +507,16 @@ def config_as_dict(cfg) -> Dict[str, Any]:
     """Return the config dataclass as a plain JSON-serialisable dict."""
     from dataclasses import asdict
 
-    return asdict(cfg)
+    out = asdict(cfg)
+    if out.get("pybombcell_settings"):
+        # py_bombcell uses NaN for "no threshold"; bare NaN is not valid JSON,
+        # so use the manifest's "__NaN__" marker, which --config decodes back.
+        from ..pybombcell_integration import _jsonable_setting_value
+
+        out["pybombcell_settings"] = {
+            key: _jsonable_setting_value(value) for key, value in out["pybombcell_settings"].items()
+        }
+    return out
 
 
 def enabled_steps(cfg) -> List[str]:
