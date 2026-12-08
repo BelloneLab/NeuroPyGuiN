@@ -1,0 +1,23 @@
+method,measure,successes,trials,estimate,ci95_low,ci95_high
+Baseline (no SLAy),recall_random,0,9,0,0,0.2991
+Baseline (no SLAy),recall_temporal,0,6,0,0,0.3903
+Baseline (no SLAy),precision,0,0,,,
+Baseline (no SLAy),false_pairs_total,0,3,0,,
+Baseline (no SLAy),elapsed_s_mean,,3,0,0,0
+"L2, manual",recall_random,8,9,0.8889,0.565,0.9801
+"L2, manual",recall_temporal,0,6,0,0,0.3903
+"L2, manual",precision,8,8,1,0.6756,1
+"L2, manual",false_pairs_total,0,3,0,,
+"L2, manual",elapsed_s_mean,,3,95.23,79,111
+"L2, automatic",recall_random,8,9,0.8889,0.565,0.9801
+"L2, automatic",recall_temporal,0,6,0,0,0.3903
+"L2, automatic",precision,8,8,1,0.6756,1
+"L2, automatic",false_pairs_total,0,3,0,,
+"L2, automatic",auto_parameters_used,3,3,1,,
+"L2, automatic",elapsed_s_mean,,3,114.4,100.1,138.3
+"Autoencoder, automatic",recall_random,8,9,0.8889,0.565,0.9801
+"Autoencoder, automatic",recall_temporal,0,6,0,0,0.3903
+"Autoencoder, automatic",precision,8,8,1,0.6756,1
+"Autoencoder, automatic",false_pairs_total,0,3,0,,
+"Autoencoder, automatic",auto_parameters_used,3,3,1,,
+"Autoencoder, automatic",elapsed_s_mean,,3,135.3,118.2,154.7

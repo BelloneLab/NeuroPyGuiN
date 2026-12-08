@@ -136,10 +136,21 @@ class Reporter:
         return sys.stderr if self.as_json else sys.stdout
 
     def log(self, message: str) -> None:
-        """Print one progress line unless ``--quiet`` was requested."""
+        """Print one progress line unless ``--quiet`` was requested.
+
+        Characters the stream cannot encode (for example progress-bar blocks on
+        a cp1252 console or a redirected file on Windows) are replaced instead of
+        raising, so a log line can never abort a run.
+        """
         if self.quiet:
             return
-        print(str(message), file=self._log_stream, flush=True)
+        stream = self._log_stream
+        text = str(message)
+        try:
+            print(text, file=stream, flush=True)
+        except UnicodeEncodeError:
+            encoding = getattr(stream, "encoding", None) or "ascii"
+            print(text.encode(encoding, errors="replace").decode(encoding), file=stream, flush=True)
 
     def warn(self, message: str) -> None:
         """Print a warning. Warnings survive ``--quiet`` and always hit stderr."""

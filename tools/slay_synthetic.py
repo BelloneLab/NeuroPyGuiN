@@ -50,10 +50,27 @@ DEFAULTS = {
 }
 
 
-def write_meta(path: Path, n_channels: int, fs: float, uv_per_bit: float, n_samples: int) -> None:
-    """Write a SpikeGLX-like .meta whose gain fields reproduce ``uv_per_bit``."""
+def write_meta(
+    path: Path,
+    n_channels: int,
+    fs: float,
+    uv_per_bit: float,
+    n_samples: int,
+    locations: np.ndarray | None = None,
+) -> None:
+    """Write a SpikeGLX-like .meta whose gain fields reproduce ``uv_per_bit``.
+
+    Besides the gain it carries the channel counts (``snsApLfSy``, no sync
+    channel) and the probe geometry (``~snsGeomMap`` from ``locations``), which
+    the pipeline's ecephys input builder reads for every queued recording.
+    """
     vmax, imax = 0.6, 512
     gain = 2 * vmax * 1e6 / (2 * imax * uv_per_bit)
+    if locations is None:
+        locations = np.stack([np.zeros(n_channels), np.arange(n_channels) * 20.0], axis=1)
+    geom = "(NP1000,1,0,70)" + "".join(
+        f"(0:{int(round(x))}:{int(round(z))}:1)" for x, z in np.asarray(locations, dtype=float)[:, :2]
+    )
     lines = {
         "imSampRate": f"{fs:g}",
         "nSavedChans": str(n_channels),
@@ -64,6 +81,10 @@ def write_meta(path: Path, n_channels: int, fs: float, uv_per_bit: float, n_samp
         "fileSizeBytes": str(n_samples * n_channels * 2),
         "fileTimeSecs": f"{n_samples / fs:.6f}",
         "typeThis": "imec",
+        "imDatPrb_type": "0",
+        "snsApLfSy": f"{n_channels},0,0",
+        "snsSaveChanSubset": "all",
+        "~snsGeomMap": geom,
     }
     path.write_text("".join(f"{k}={v}\n" for k, v in lines.items()), encoding="utf-8")
 
@@ -109,7 +130,10 @@ def main() -> int:
         for start in range(0, n_samples, chunk):
             traces = recording.get_traces(start_frame=start, end_frame=min(n_samples, start + chunk))
             np.clip(np.round(traces / args.uv_per_bit), -32768, 32767).astype(np.int16).tofile(handle)
-    write_meta(out / "synthetic_g0_t0.imec0.ap.meta", n_channels, args.fs, args.uv_per_bit, n_samples)
+    write_meta(
+        out / "synthetic_g0_t0.imec0.ap.meta", n_channels, args.fs, args.uv_per_bit, n_samples,
+        locations=recording.get_channel_locations(),
+    )
 
     # 3) Ground-truth spike vector, then oversplit some neurons.
     vector = sorting.to_spike_vector()

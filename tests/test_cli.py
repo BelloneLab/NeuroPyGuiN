@@ -197,8 +197,14 @@ def test_resolve_steps_with_and_without_adjust_the_selection() -> None:
 
 
 def test_resolve_steps_all_and_none() -> None:
+    from neuropyguin.cli.pipeline_config import OPT_IN_STEPS
+
     current = {step: False for step in PIPELINE_STEPS}
-    assert all(resolve_steps(current, only="all").values())
+    resolved = resolve_steps(current, only="all")
+    # 'all' keeps its historical meaning: every stage except the opt-in ones.
+    assert all(enabled for step, enabled in resolved.items() if step not in OPT_IN_STEPS)
+    assert not any(resolved[step] for step in OPT_IN_STEPS)
+    assert resolve_steps(current, only="all", enable=list(OPT_IN_STEPS))["slay"] is True
     assert not any(resolve_steps(current, only="none").values())
 
 

@@ -3310,6 +3310,20 @@ class PreprocessingTab(QtWidgets.QWidget):
             self._append_log("Choose an output folder in Settings before running.")
             self.work_sections.setCurrentIndex(self.settings_section_index)
             return
+        if cfg.run_slay and not describe_slay_environment(cfg.slay_python or None)["found"]:
+            # Ask now rather than fail at the very end of a long queue.
+            answer = QtWidgets.QMessageBox.question(
+                self,
+                "SLAy environment not found",
+                "The SLAy auto-merge step is enabled, but its Python environment was not found "
+                "(set it up in Curation > SLAy merges).\n\nRun the queue without the SLAy step?",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No,
+            )
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            cfg.run_slay = False
+            self._append_log("SLAy step left out of this queue: environment not found.")
         self._persist_settings()
         self.settings.sync()
         self._queue_cfg = cfg
@@ -3692,7 +3706,7 @@ class PreprocessingTab(QtWidgets.QWidget):
         else:
             self._append_log(
                 "SLAy step enabled, but the SLAy environment was not found. Set it up in "
-                "Curation > SLAy merges > Set up environment, otherwise the step is skipped with a warning."
+                "Curation > SLAy merges > Set up environment; otherwise Run queue will ask before running without it."
             )
 
     def _open_slay_settings(self) -> None:

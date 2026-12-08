@@ -1,0 +1,4 @@
+method,test,random_recovered,random_total,temporal_recovered,temporal_total,p_value,assumption
+"L2, manual","Fisher exact, recall random vs temporal (two-sided)",8,9,0,6,0.001399,independent splits (drawn independently by the generator)
+"L2, automatic","Fisher exact, recall random vs temporal (two-sided)",8,9,0,6,0.001399,independent splits (drawn independently by the generator)
+"Autoencoder, automatic","Fisher exact, recall random vs temporal (two-sided)",8,9,0,6,0.001399,independent splits (drawn independently by the generator)

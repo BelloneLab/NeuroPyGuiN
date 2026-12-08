@@ -39,6 +39,7 @@ CANDIDATE = SERIES[0]  # blue: candidates
 FORMATS = ("pdf", "png", "svg")
 DPI = 200
 GROUPS_PER_PAGE = 3
+CARDS_SUBDIR = "cards"  # single-group PNGs for the GUI preview
 MAX_MEMBERS_DRAWN = 4
 
 RC = {
@@ -329,8 +330,42 @@ def merge_card_pages(cards_npz: Path, groups: pd.DataFrame) -> Dict[int, int]:
     return {gid: index // GROUPS_PER_PAGE + 1 for index, gid in enumerate(gids)}
 
 
+def merge_card_png(figures_dir: Path, group_id: int) -> Path:
+    """Path of the single-group card PNG the GUI previews."""
+    return Path(figures_dir) / CARDS_SUBDIR / f"slay_card_G{int(group_id):03d}.png"
+
+
+def _draw_group_card(fig, spec, data, key: str, info, bins: np.ndarray, in_uv: bool, gid: int) -> None:
+    """Draw one merge group (waveforms on the probe + CCG grid) into ``spec``."""
+    units = [int(u) for u in data[f"{key}_units"]]
+    templates = np.asarray(data[f"{key}_templates"], dtype=float)
+    ccg = np.asarray(data[f"{key}_ccg"], dtype=float)
+    if len(units) > MAX_MEMBERS_DRAWN:
+        units, templates, ccg = units[:MAX_MEMBERS_DRAWN], templates[:MAX_MEMBERS_DRAWN], ccg[:MAX_MEMBERS_DRAWN, :MAX_MEMBERS_DRAWN]
+    cell = spec.subgridspec(1, 2, width_ratios=[1.0, 1.25], wspace=0.42)
+    ax = fig.add_subplot(cell[0])
+    _draw_templates(ax, templates, np.asarray(data[f"{key}_channel_xy"], dtype=float), units, in_uv)
+    ax.set_title(
+        f"G{gid}  units {' + '.join(str(u) for u in str(info.unit_ids).split(';'))}",
+        loc="left", fontsize=7.5, color=INK,
+    )
+    ax.text(
+        0.0, -0.04,
+        f"final {info.min_final_metric:.2f} | similarity {info.mean_similarity:.2f} | "
+        f"CCG {info.mean_ccg_metric:.2f} | refractory {info.max_refractory_penalty:.2f} | "
+        f"{int(info.n_spikes)} spikes",
+        transform=ax.transAxes, fontsize=6, color=INK_2, va="top",
+    )
+    _draw_ccg_grid(fig, cell[1], ccg, bins, units)
+
+
 def save_merge_cards(folder: Path, cards_npz: Path, groups: pd.DataFrame) -> List[str]:
-    """Draw one row per merge group, three groups per page."""
+    """Draw one row per merge group, three groups per page, plus one PNG per group.
+
+    The paged PDF/PNG/SVG are for reading and sharing; the single-group PNGs
+    (``cards/slay_card_GNNN.png``) are what the Curation page previews, large
+    enough to read on screen.
+    """
     from matplotlib import rc_context
     from matplotlib.backends.backend_pdf import PdfPages
 
@@ -351,28 +386,7 @@ def save_merge_cards(folder: Path, cards_npz: Path, groups: pd.DataFrame) -> Lis
             fig = _new_figure(7.4, 2.9 * len(page) + 0.55)
             outer = fig.add_gridspec(len(page), 1, left=0.04, right=0.98, top=1 - 0.62 / fig.get_figheight(), bottom=0.05, hspace=0.5)
             for row, gid in enumerate(page):
-                key = keys[gid]
-                units = [int(u) for u in data[f"{key}_units"]]
-                templates = np.asarray(data[f"{key}_templates"], dtype=float)
-                ccg = np.asarray(data[f"{key}_ccg"], dtype=float)
-                if len(units) > MAX_MEMBERS_DRAWN:
-                    units, templates, ccg = units[:MAX_MEMBERS_DRAWN], templates[:MAX_MEMBERS_DRAWN], ccg[:MAX_MEMBERS_DRAWN, :MAX_MEMBERS_DRAWN]
-                cell = outer[row].subgridspec(1, 2, width_ratios=[1.0, 1.25], wspace=0.42)
-                ax = fig.add_subplot(cell[0])
-                _draw_templates(ax, templates, np.asarray(data[f"{key}_channel_xy"], dtype=float), units, in_uv)
-                info = group_rows[gid]
-                ax.set_title(
-                    f"G{gid}  units {' + '.join(str(u) for u in info.unit_ids.split(';'))}",
-                    loc="left", fontsize=7.5, color=INK,
-                )
-                ax.text(
-                    0.0, -0.04,
-                    f"final {info.min_final_metric:.2f} | similarity {info.mean_similarity:.2f} | "
-                    f"CCG {info.mean_ccg_metric:.2f} | refractory {info.max_refractory_penalty:.2f} | "
-                    f"{int(info.n_spikes)} spikes",
-                    transform=ax.transAxes, fontsize=6, color=INK_2, va="top",
-                )
-                _draw_ccg_grid(fig, cell[1], ccg, bins, units)
+                _draw_group_card(fig, outer[row], data, keys[gid], group_rows[gid], bins, in_uv, gid)
             fig.text(0.04, 1 - 0.1 / fig.get_figheight(), f"SLAy merge review, page {page_index}/{len(pages)}",
                      fontsize=8, fontweight="bold", color=INK, va="top")
             pdf.savefig(fig, facecolor="white")
@@ -380,6 +394,14 @@ def save_merge_cards(folder: Path, cards_npz: Path, groups: pd.DataFrame) -> Lis
                 path = folder / f"slay_merge_cards_p{page_index:02d}.{ext}"
                 fig.savefig(path, dpi=DPI, facecolor="white")
                 paths.append(str(path))
+        for gid in gids:
+            fig = _new_figure(7.4, 3.1)
+            outer = fig.add_gridspec(1, 1, left=0.04, right=0.98, top=0.9, bottom=0.08)
+            _draw_group_card(fig, outer[0], data, keys[gid], group_rows[gid], bins, in_uv, gid)
+            path = merge_card_png(folder, gid)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(path, dpi=DPI, facecolor="white")
+            paths.append(str(path))
     return [str(pdf_path), *paths]
 
 

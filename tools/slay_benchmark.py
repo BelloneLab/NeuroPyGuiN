@@ -33,6 +33,7 @@ Outputs (in ``--out``)
 ----------------------
 ``benchmark_runs.csv`` (one row per seed x method), ``benchmark_summary.csv``
 (pooled proportions with intervals), ``benchmark_stats.csv`` (Fisher tests),
+``benchmark_missed_splits.csv`` (why each missed split was missed),
 ``benchmark_figure.{pdf,png,svg}`` and the generated data under ``data/``.
 Re-running with the same ``--out`` reuses finished runs and only redraws.
 
@@ -75,6 +76,13 @@ METHODS: Dict[str, Optional[Dict[str, object]]] = {
     "L2, manual": {"similarity_type": "l2", "parameter_mode": "manual"},
     "L2, automatic": {"similarity_type": "l2", "parameter_mode": "auto"},
     "Autoencoder, automatic": {"similarity_type": "autoencoder", "parameter_mode": "auto"},
+}
+#: Short two-line tick labels for the figure (keyed by METHODS name).
+SHORT_LABELS: Dict[str, str] = {
+    "Baseline (no SLAy)": "No\nSLAy",
+    "L2, manual": "L2\nmanual",
+    "L2, automatic": "L2\nauto",
+    "Autoencoder, automatic": "AE\nauto",
 }
 #: Settings shared by every SLAy run (all synthetic units are labelled good).
 COMMON_SETTINGS: Dict[str, object] = {"unit_filter": "all", "seed": 0}
@@ -182,6 +190,34 @@ def score(merges: Sequence[Sequence[int]], truth: Mapping[str, object]) -> Dict[
     return out
 
 
+def missed_splits(merges: Sequence[Sequence[int]], truth: Mapping[str, object], metrics_npz: Path) -> List[Dict[str, object]]:
+    """Explain every split a method missed, from the run's own pair metrics.
+
+    Reports the fragments' template peak amplitudes (uV), their peak-channel
+    distance and the four SLAy pair metrics, so a miss can be told apart from
+    an impossible case (for example a neuron whose spikes sit below the noise).
+    """
+    group_of = {int(u): gid for gid, group in enumerate(merges) for u in group}
+    rows: List[Dict[str, object]] = []
+    data = np.load(metrics_npz) if metrics_npz.is_file() else None
+    ids = [int(u) for u in data["unit_ids"]] if data is not None else []
+    for split in truth["splits"]:  # type: ignore[index]
+        a, b = (int(u) for u in split["fragments"])
+        if a in group_of and group_of.get(a) == group_of.get(b):
+            continue
+        row: Dict[str, object] = {"neuron": int(split["neuron"]), "kind": split["kind"], "unit_a": a, "unit_b": b}
+        if data is not None and a in ids and b in ids:
+            i, j = ids.index(a), ids.index(b)
+            row["peak_amp_a_uV"] = float(data["peak_amplitude"][i])
+            row["peak_amp_b_uV"] = float(data["peak_amplitude"][j])
+            row["median_unit_amp_uV"] = float(np.median(data["peak_amplitude"]))
+            row["peak_distance_um"] = float(np.linalg.norm(data["peak_locations"][i] - data["peak_locations"][j]))
+            for key in ("similarity", "ccg_metric", "refractory_penalty", "final_metric"):
+                row[key] = float(data[key][i, j])
+        rows.append(row)
+    return rows
+
+
 def wilson(successes: int, total: int, z: float = 1.959964) -> tuple[float, float, float]:
     """Proportion with its Wilson score interval (NaNs when ``total`` is 0)."""
     if total <= 0:
@@ -211,12 +247,20 @@ def summarize(runs: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         rows.append({"method": method, "measure": "false_pairs_total", "successes": int(block["n_false_pairs"].sum()),
                      "trials": len(block), "estimate": float(block["n_false_pairs"].mean()),
                      "ci95_low": math.nan, "ci95_high": math.nan})
+        requested = (METHODS.get(str(method)) or {}).get("parameter_mode")
+        if requested == "auto":
+            # Automatic mode silently falls back to manual values on unsuitable data.
+            n_auto = int((block["parameters_source"].astype(str) == "auto").sum())
+            rows.append({"method": method, "measure": "auto_parameters_used", "successes": n_auto,
+                         "trials": len(block), "estimate": n_auto / max(1, len(block)),
+                         "ci95_low": math.nan, "ci95_high": math.nan})
         rows.append({"method": method, "measure": "elapsed_s_mean", "successes": math.nan, "trials": len(block),
                      "estimate": float(block["elapsed_s"].mean()), "ci95_low": float(block["elapsed_s"].min()),
                      "ci95_high": float(block["elapsed_s"].max())})
         kr, nr = int(block["random_recovered"].sum()), int(block["random_total"].sum())
         kt, nt = int(block["temporal_recovered"].sum()), int(block["temporal_total"].sum())
-        if nr and nt:
+        # The baseline proposes nothing, so testing it would only report p = 1.
+        if METHODS.get(str(method)) is not None and nr and nt:
             table = [[kr, nr - kr], [kt, nt - kt]]
             _, pvalue = fisher_exact(table, alternative="two-sided")
             stats.append({
@@ -250,7 +294,7 @@ def draw(runs: pd.DataFrame, summary: pd.DataFrame, stats: pd.DataFrame, out: Pa
     with rc_context(RC):
         fig = Figure(figsize=(FIG_WIDTH_IN, FIG_HEIGHT_IN), dpi=200, facecolor="white")
         FigureCanvasAgg(fig)
-        grid = fig.add_gridspec(1, 3, width_ratios=[1.5, 1.0, 1.0], left=0.07, right=0.99, top=0.74, bottom=0.27, wspace=0.42)
+        grid = fig.add_gridspec(1, 3, width_ratios=[1.45, 1.1, 1.0], left=0.07, right=0.99, top=0.74, bottom=0.27, wspace=0.42)
 
         # A: recall per split type, thin bars with Wilson whiskers and counts.
         ax = fig.add_subplot(grid[0])
@@ -276,7 +320,7 @@ def draw(runs: pd.DataFrame, summary: pd.DataFrame, stats: pd.DataFrame, out: Pa
         top = max(1, max(false_total))
         for xi, m, value in zip(x, methods, false_total):
             prec = est.loc[(m, "precision")]
-            label = f"{value}" if math.isnan(prec["estimate"]) else f"{value}\nprec {prec['estimate']:.2f}"
+            label = f"{value}" if math.isnan(prec["estimate"]) else f"{value}\nP={prec['estimate']:.2f}"
             bx.text(xi, value + top * 0.04, label, ha="center", va="bottom", fontsize=5.5, color=INK_2)
         bx.set_ylim(0, top * 1.6 + 0.5)
         bx.yaxis.get_major_locator().set_params(integer=True)
@@ -296,18 +340,24 @@ def draw(runs: pd.DataFrame, summary: pd.DataFrame, stats: pd.DataFrame, out: Pa
 
         for axis in (ax, bx, cx):
             axis.set_xticks(x)
-            axis.set_xticklabels([m.replace(", ", "\n") for m in methods], fontsize=5.8)
+            axis.set_xticklabels([SHORT_LABELS.get(m, m.replace(", ", "\n")) for m in methods], fontsize=6)
             axis.grid(axis="y", color="#e6e6e6", linewidth=0.5, zorder=0)
 
         n_seeds = runs["seed"].nunique()
         fig.text(0.07, 0.95, "SLAy on synthetic ground truth vs the pipeline without SLAy", fontsize=8,
                  fontweight="bold", color=INK, va="top")
         detail = (f"{n_seeds} recordings x {NUM_UNITS} neurons, {N_RANDOM_SPLITS} random + {N_TEMPORAL_SPLITS} "
-                  f"temporal splits each. Whiskers: Wilson 95 % CI.")
-        if not stats.empty:
-            worst = stats["p_value"].max()
-            detail += f" Random vs temporal recall: Fisher p <= {worst:.2g} for every SLAy method."
+                  f"temporal splits each. Whiskers: Wilson 95 % CI; p: Fisher exact test, random vs temporal recall.")
         fig.text(0.07, 0.885, detail, fontsize=6.2, color=INK_2, va="top")
+        # Abbreviation key as a footer, so the header line never runs off the page.
+        fig.text(0.07, 0.03, "P: precision of the proposed pairs. AE: autoencoder similarity; "
+                 "auto: SLAy chooses k1, k2 and the threshold from the data.", fontsize=5.6, color=INK_2, va="bottom")
+        # Per-method Fisher p (random vs temporal recall) under each pair of bars.
+        p_by_method = dict(zip(stats.get("method", []), stats.get("p_value", [])))
+        for xi, m in zip(x, methods):
+            if m in p_by_method:
+                ax.text(xi, -0.25, f"p = {p_by_method[m]:.2g}", transform=ax.get_xaxis_transform(),
+                        ha="center", va="top", fontsize=5.3, color=INK_2)
         paths = []
         for ext in FIG_FORMATS:
             path = out / f"benchmark_figure.{ext}"
@@ -338,13 +388,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     records = []
+    misses = []
     for seed in args.seeds:
         data = out / "data" / f"seed_{seed}"
         truth = generate(seed, data, python)
         for method, settings in METHODS.items():
             print(f"[bench] seed {seed}: {method}", flush=True)
-            payload = run_method(data / "ks", out / "runs" / f"seed_{seed}" / _slugify(method), settings, python)
+            run_dir = out / "runs" / f"seed_{seed}" / _slugify(method)
+            payload = run_method(data / "ks", run_dir, settings, python)
             params = payload.get("merge_parameters") or {}
+            if settings is not None:
+                for row in missed_splits(payload.get("merges") or [], truth, run_dir / "ks" / "slay" / "slay_metrics.npz"):
+                    misses.append({"seed": seed, "method": method, **row})
             records.append({
                 "seed": seed,
                 "method": method,
@@ -362,6 +417,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     runs.to_csv(out / "benchmark_runs.csv", index=False)
     summary.to_csv(out / "benchmark_summary.csv", index=False, float_format="%.4g")
     stats.to_csv(out / "benchmark_stats.csv", index=False, float_format="%.4g")
+    pd.DataFrame(misses).to_csv(out / "benchmark_missed_splits.csv", index=False, float_format="%.4g")
     for path in draw(runs, summary, stats, out):
         print(f"[bench] wrote {path}")
     print(summary.to_string(index=False))

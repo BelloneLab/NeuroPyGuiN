@@ -27,7 +27,7 @@ import pandas as pd
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .slay_env import TORCH_VARIANT_LABELS, describe_slay_environment, find_slay_python, probe_slay_python, run_slay_env_setup
-from .slay_figures import merge_card_pages
+from .slay_figures import merge_card_pages, merge_card_png
 from .slay_runner import (
     apply_slay_merges,
     describe_slay_settings,
@@ -135,6 +135,9 @@ class SlayPanel(QtWidgets.QWidget):
     phy_running:
         Optional callback telling whether Phy is open (Apply/Undo refuse then,
         because a later Phy save would overwrite the relabelled files).
+    on_relabel:
+        Optional callback run (GUI thread) after merges were applied or undone
+        in a folder, so views holding the old cluster ids can be cleared.
     """
 
     def __init__(
@@ -146,6 +149,7 @@ class SlayPanel(QtWidgets.QWidget):
         log_cb: Callable[[str], None] | None = None,
         open_in_phy: Callable[[str], None] | None = None,
         phy_running: Callable[[], bool] | None = None,
+        on_relabel: Callable[[str], None] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -155,7 +159,9 @@ class SlayPanel(QtWidgets.QWidget):
         self._external_log = log_cb
         self._open_in_phy = open_in_phy
         self._phy_running = phy_running or (lambda: False)
+        self._on_relabel = on_relabel
         self._task = ""  # name of the running background task ("" = idle)
+        self._on_done: Optional[Callable[[Dict], None]] = None  # callback of the running task
         self._cancel = threading.Event()
         self._current_folder = ""
         self._groups = pd.DataFrame()
@@ -370,7 +376,9 @@ class SlayPanel(QtWidgets.QWidget):
         split.setChildrenCollapsible(False)
         split.addWidget(self.table)
         split.addWidget(self.card)
-        split.setSizes([260, 420])
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([190, 560])
         box_l.addWidget(split, 1)
 
         apply_row = QtWidgets.QHBoxLayout()
@@ -468,18 +476,26 @@ class SlayPanel(QtWidgets.QWidget):
         self.progress.setValue(0)
         self.lbl_status.setText(f"{task[:1].upper()}{task[1:]}...")
         self._sync_buttons()
+        self._on_done = on_done
         worker = FunctionWorker(fn, *args, **kwargs)
-        worker.signals.error.connect(lambda msg: self._append_log(f"[slay] {task} failed: {msg}"))
-
-        def finished(payload: Dict) -> None:
-            self._task = ""
-            try:
-                on_done(payload)
-            finally:
-                self._sync_buttons()
-
-        worker.signals.finished.connect(finished)
+        # Bound methods of this widget: Qt queues them onto the GUI thread.
+        worker.signals.error.connect(self._on_worker_error)
+        worker.signals.finished.connect(self._on_worker_finished)
         self.pool.start(worker)
+
+    @QtCore.Slot(str)
+    def _on_worker_error(self, message: str) -> None:
+        self._append_log(f"[slay] {self._task or 'task'} failed: {message}")
+
+    @QtCore.Slot(dict)
+    def _on_worker_finished(self, payload: Dict) -> None:
+        callback, self._on_done = self._on_done, None
+        self._task = ""
+        try:
+            if callback is not None:
+                callback(payload)
+        finally:
+            self._sync_buttons()
 
     # -------------------------------------------------------- environment --
 
@@ -678,6 +694,8 @@ class SlayPanel(QtWidgets.QWidget):
         for r in ok:
             verb = "applied" if r.get("applied") else "proposed"
             self._append_log(f"[slay] {Path(str(r['ks_folder'])).name}: {r.get('n_merge_groups', 0)} merge group(s) {verb}.")
+            if r.get("applied") and self._on_relabel is not None:
+                self._on_relabel(str(r["ks_folder"]))
         if ok:
             self.set_current_folder(str(ok[0]["ks_folder"]), force=True)
             self.pages.setCurrentIndex(2)
@@ -803,11 +821,18 @@ class SlayPanel(QtWidgets.QWidget):
         gid = self._selected_group_id()
         if gid is None or not self._current_folder:
             return
+        figures = slay_output_dir(self._current_folder) / "figures"
+        single = merge_card_png(figures, gid)
+        if single.is_file():
+            self.card.show_image(single, "")
+            self.card.setToolTip(f"Merge card of G{gid}: waveforms on the probe (left) and cross-correlograms (right).")
+            return
+        # Results written before single-group cards existed: show the page instead.
         page = self._card_pages.get(gid)
         if page is None:
             self.card.show_image(None, f"No merge card was drawn for G{gid}.")
             return
-        path = slay_output_dir(self._current_folder) / "figures" / f"slay_merge_cards_p{page:02d}.png"
+        path = figures / f"slay_merge_cards_p{page:02d}.png"
         self.card.show_image(path, f"Merge card page {page} is missing; redraw the figures by re-running SLAy.")
         self.card.setToolTip(f"G{gid} is on merge-card page {page} (three groups per page).")
 
@@ -872,9 +897,15 @@ class SlayPanel(QtWidgets.QWidget):
                     "[slay] These files still describe the old cluster ids: " + ", ".join(map(str, stale))
                 )
             self.lbl_status.setText("Merges applied.")
+            self._notify_relabel()
         else:
             self.lbl_status.setText("Apply failed (see log).")
         self.load_results()
+
+    def _notify_relabel(self) -> None:
+        """Tell the host tab that cluster ids changed in the current folder."""
+        if self._on_relabel is not None and self._current_folder:
+            self._on_relabel(self._current_folder)
 
     def _undo(self, *, force: bool = False) -> None:
         folder = self._current_folder
@@ -903,6 +934,7 @@ class SlayPanel(QtWidgets.QWidget):
         result = payload.get("result") or {}
         if result.get("ok"):
             self.lbl_status.setText("Merges undone.")
+            self._notify_relabel()
         elif result.get("needs_force"):
             answer = QtWidgets.QMessageBox.question(
                 self, "Discard later edits?",

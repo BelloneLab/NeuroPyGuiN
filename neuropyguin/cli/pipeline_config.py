@@ -47,6 +47,11 @@ PIPELINE_STEPS: tuple[str, ...] = (
     "slay",
 )
 
+#: Steps that ``--steps all`` leaves out: they need extra setup (SLAy runs in its
+#: own environment) and existing scripts using ``all`` must keep their meaning.
+#: Enable them explicitly with ``--with slay`` or ``--steps ...,slay``.
+OPT_IN_STEPS: tuple[str, ...] = ("slay",)
+
 #: Human labels for ``preprocess steps`` and help text.
 STEP_LABELS: Dict[str, str] = {
     "catgt": "CatGT filtering, CAR and event extraction",
@@ -263,7 +268,7 @@ def resolve_steps(
     if only is not None:
         text = str(only).strip().lower()
         if text == "all":
-            chosen = set(PIPELINE_STEPS)
+            chosen = set(PIPELINE_STEPS) - set(OPT_IN_STEPS)
         elif text in {"none", ""}:
             chosen = set()
         else:
@@ -505,8 +510,8 @@ def add_pipeline_arguments(parser) -> None:
     stages.add_argument(
         "--steps",
         help=(
-            "Run exactly these comma-separated steps (or 'all' / 'none'). "
-            f"Available: {', '.join(PIPELINE_STEPS)}."
+            "Run exactly these comma-separated steps (or 'all' / 'none'; 'all' leaves out the "
+            f"opt-in {', '.join(OPT_IN_STEPS)}, add it with --with). Available: {', '.join(PIPELINE_STEPS)}."
         ),
     )
     stages.add_argument("--with", dest="with_steps", help="Additionally enable these comma-separated steps.")

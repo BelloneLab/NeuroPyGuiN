@@ -453,9 +453,13 @@ joining them would break the refractory period. NeuroPyGuiN runs it in three pla
   the folder in phy instead.
 - **Preprocessing > Settings > Pipeline steps > SLAy auto-merge**: an optional last
   step after py_bombcell (off by default). It shares the settings with the Curation page.
+  If the `slay` environment is missing when the queue starts, the window asks whether
+  to run the queue without SLAy instead of failing halfway.
 - **The terminal**: `curate slay`, `slay-apply`, `slay-undo`, `slay-summary`,
   `slay-settings`, `slay-setup`, and `--with slay` (plus `--slay-param name=value`)
-  on `preprocess run`.
+  on `preprocess run`. SLAy is opt-in: `--steps all` leaves it out, so add it with
+  `--with slay`. With SLAy on and no environment, `preprocess run` stops before
+  touching any data and says why.
 
 **It runs in its own environment.** SLAy needs Python 3.11, SpikeInterface 0.106
 and a recent PyTorch, which would clash with the app's own packages. One click on
@@ -492,6 +496,37 @@ drift, another after) has no overlapping spikes, so its cross-correlogram is emp
 and SLAy will not merge it, however similar the waveforms are. Review those in phy.
 SLAy also follows its authors' advice to leave noise and MUA units out, so run
 py_bombcell first for the best result.
+
+**How well it works on known answers.** `tools/slay_benchmark.py` builds three 180 s
+Neuropixels-like recordings with 24 known neurons each (SpikeInterface generator,
+6 µV noise), then splits 5 of them on purpose: 3 at random (each spike goes to one
+of two ids) and 2 at a time point (a drift-like split, no overlap in time). It runs
+the pipeline without SLAy and with three SLAy variants, and scores every proposal
+against the truth. All numbers and the figure are in
+[docs/benchmarks/slay](docs/benchmarks/slay/) (`benchmark_runs.csv`,
+`benchmark_summary.csv`, `benchmark_stats.csv`, `benchmark_missed_splits.csv`,
+`benchmark_figure.pdf/png/svg`).
+
+| Method | Random splits found | Drift-like splits found | False merges | Time per run |
+|---|---|---|---|---|
+| No SLAy | 0/9 | 0/6 | 0 | 0 s |
+| SLAy, L2, manual parameters | 8/9 (95 % CI 0.57 to 0.98) | 0/6 | 0 | 95 s |
+| SLAy, L2, automatic parameters | 8/9 (0.57 to 0.98) | 0/6 | 0 | 114 s |
+| SLAy, autoencoder, automatic | 8/9 (0.57 to 0.98) | 0/6 | 0 | 135 s |
+
+![SLAy benchmark](docs/benchmarks/slay/benchmark_figure.png)
+
+Every proposed pair was correct (8/8, precision 1.00, 95 % CI 0.68 to 1.00). The
+random split all three variants missed is an artifact of the generator: its two
+halves are 2 to 3 µV tall (under the noise, while the median unit is 69 µV) and
+their peak channels sit 320 µm apart, so no waveform method could call them one cell.
+The drift-like splits had waveform similarity 0.95 to 0.99 and were still rejected,
+because their cross-correlogram is empty (random vs drift-like recall, Fisher exact
+test, p = 0.0014 for each variant). Two honest limits: synthetic units do not burst,
+change amplitude or overlap the way real ones do, so treat these numbers as an upper
+bound; and 3 recordings give wide intervals. Run it on your own setup with
+`python tools/slay_benchmark.py --out D:/slay_benchmark_runs` (about 1.5 GB of
+generated data, which you can delete afterwards).
 
 ## ⌨️ Drive it from the terminal
 

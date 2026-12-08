@@ -1,0 +1,22 @@
+seed,method,neuron,kind,unit_a,unit_b,peak_amp_a_uV,peak_amp_b_uV,median_unit_amp_uV,peak_distance_um,similarity,ccg_metric,refractory_penalty,final_metric
+7,"L2, manual",23,temporal,23,27,69.77,70.15,103.9,0,0.975,0,1,-0.02502
+7,"L2, manual",20,temporal,20,28,44.82,43.99,103.9,0,0.9622,0,1,-0.03777
+7,"L2, automatic",23,temporal,23,27,69.77,70.15,103.9,0,0.975,0,1,-0.02502
+7,"L2, automatic",20,temporal,20,28,44.82,43.99,103.9,0,0.9622,0,1,-0.03777
+7,"Autoencoder, automatic",23,temporal,23,27,69.77,70.15,103.9,0,0.9785,0,1,-0.02146
+7,"Autoencoder, automatic",20,temporal,20,28,44.82,43.99,103.9,0,0.9796,0,1,-0.02041
+11,"L2, manual",17,temporal,17,27,127.4,126.7,127.4,0,0.9828,0,1,-0.01725
+11,"L2, manual",11,temporal,11,28,140.2,143,127.4,0,0.9853,0,1,-0.01474
+11,"L2, automatic",17,temporal,17,27,127.4,126.7,127.4,0,0.9828,0,1,-0.01725
+11,"L2, automatic",11,temporal,11,28,140.2,143,127.4,0,0.9853,0,1,-0.01474
+11,"Autoencoder, automatic",17,temporal,17,27,127.4,126.7,127.4,0,0.9551,0,1,-0.04489
+11,"Autoencoder, automatic",11,temporal,11,28,140.2,143,127.4,0,0.953,0,1,-0.04704
+23,"L2, manual",6,random,6,26,2.031,2.781,68.74,320,0,0,0,0
+23,"L2, manual",9,temporal,9,27,180.2,180.6,68.74,0,0.992,0,1,-0.007966
+23,"L2, manual",0,temporal,0,28,330.6,331.2,68.74,0,0.9939,0,1,-0.006127
+23,"L2, automatic",6,random,6,26,2.031,2.781,68.74,320,0,0,0,0
+23,"L2, automatic",9,temporal,9,27,180.2,180.6,68.74,0,0.992,0,1,-0.007966
+23,"L2, automatic",0,temporal,0,28,330.6,331.2,68.74,0,0.9939,0,1,-0.006127
+23,"Autoencoder, automatic",6,random,6,26,2.031,2.781,68.74,320,0,0.05889,0.01396,0.0007674
+23,"Autoencoder, automatic",9,temporal,9,27,180.2,180.6,68.74,0,0.9794,0,1,-0.02065
+23,"Autoencoder, automatic",0,temporal,0,28,330.6,331.2,68.74,0,0.9645,0,1,-0.03545

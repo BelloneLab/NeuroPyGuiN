@@ -1,0 +1,13 @@
+seed,method,n_groups,n_proposed_pairs,n_correct_pairs,n_false_pairs,units_before,units_after,true_neurons,unit_count_error,random_total,random_recovered,temporal_total,temporal_recovered,elapsed_s,k1,k2,merge_threshold,parameters_source,merges
+7,Baseline (no SLAy),0,0,0,0,29,29,24,5,3,0,2,0,0.0,,,,none,[]
+7,"L2, manual",3,3,3,0,29,26,24,2,3,3,2,0,79.0,0.25,1.0,0.5,manual,"[[13, 24], [15, 25], [18, 26]]"
+7,"L2, automatic",3,3,3,0,29,26,24,2,3,3,2,0,104.8,0.25,1.0,0.4,auto,"[[13, 24], [15, 25], [18, 26]]"
+7,"Autoencoder, automatic",3,3,3,0,29,26,24,2,3,3,2,0,154.7,0.25,1.0,0.4,auto,"[[13, 24], [15, 25], [18, 26]]"
+11,Baseline (no SLAy),0,0,0,0,29,29,24,5,3,0,2,0,0.0,,,,none,[]
+11,"L2, manual",3,3,3,0,29,26,24,2,3,3,2,0,111.0,0.25,1.0,0.5,manual,"[[2, 26], [14, 25], [20, 24]]"
+11,"L2, automatic",3,3,3,0,29,26,24,2,3,3,2,0,138.3,0.25,1.0,0.4,auto,"[[2, 26], [14, 25], [20, 24]]"
+11,"Autoencoder, automatic",3,3,3,0,29,26,24,2,3,3,2,0,118.2,0.25,1.0,0.35000000000000003,auto,"[[2, 26], [14, 25], [20, 24]]"
+23,Baseline (no SLAy),0,0,0,0,29,29,24,5,3,0,2,0,0.0,,,,none,[]
+23,"L2, manual",2,2,2,0,29,27,24,3,3,2,2,0,95.7,0.25,1.0,0.5,manual,"[[14, 24], [22, 25]]"
+23,"L2, automatic",2,2,2,0,29,27,24,3,3,2,2,0,100.1,0.25,1.0,0.4,auto,"[[14, 24], [22, 25]]"
+23,"Autoencoder, automatic",2,2,2,0,29,27,24,3,3,2,2,0,133.0,0.25,1.0,0.4,auto,"[[14, 24], [22, 25]]"

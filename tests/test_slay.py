@@ -309,6 +309,10 @@ def test_finalize_writes_tables_phy_column_and_figures(tmp_path: Path) -> None:
     for ext in ("pdf", "png", "svg"):
         assert (out / "figures" / f"slay_summary.{ext}").is_file()
     assert (out / "figures" / "slay_merge_cards.pdf").is_file()
+    from neuropyguin.slay_figures import merge_card_png
+
+    for gid in (1, 2):  # one readable card per group for the GUI preview
+        assert merge_card_png(out / "figures", gid).is_file()
     summary = sr.summarize_slay_results(ks)
     assert summary["has_results"] and summary["n_merge_groups"] == 2 and not summary["applied"]
     assert sr.load_merge_groups(ks) == [[0, 1], [2, 3]]
@@ -459,6 +463,60 @@ def test_slay_panel_loads_results_offscreen(tmp_path: Path, monkeypatch) -> None
     panel.form.set_values(sr.normalize_slay_settings({"similarity_type": "l2"}))
     panel._on_settings_changed()
     assert "l2" in str(store.value("slay/settings_json"))
+    panel.deleteLater()
+    app.processEvents()
+
+
+def _wait_for(panel, app, pool, timeout_ms: int = 20000) -> None:
+    """Let the pool finish and deliver the queued signals to the GUI thread."""
+    import time
+
+    pool.waitForDone(timeout_ms)
+    deadline = time.monotonic() + timeout_ms / 1000
+    while panel.is_busy() and time.monotonic() < deadline:
+        app.processEvents()
+    app.processEvents()
+
+
+def test_slay_panel_apply_and_undo_run_on_workers(tmp_path: Path, monkeypatch) -> None:
+    """Apply/Undo go through the thread pool; their callbacks must run on the GUI thread."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtCore, QtWidgets
+
+    from neuropyguin.slay_panel import SlayPanel
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.Yes)
+    ks = _fake_run(tmp_path)
+    original = _sha(ks / "spike_clusters.npy")
+    store = QtCore.QSettings(str(tmp_path / "settings.ini"), QtCore.QSettings.IniFormat)
+    pool = QtCore.QThreadPool()
+    relabelled: list = []
+    panel = SlayPanel(pool, store, folders_provider=lambda: [str(ks)], on_relabel=relabelled.append)
+    panel.set_current_folder(str(ks))
+
+    threads = []
+    for name in ("_on_apply_done", "_on_undo_done"):
+        original_cb = getattr(panel, name)
+
+        def wrapped(payload, _cb=original_cb):
+            threads.append(QtCore.QThread.currentThread() == app.thread())
+            _cb(payload)
+
+        monkeypatch.setattr(panel, name, wrapped)
+
+    panel._apply_checked()
+    _wait_for(panel, app, pool)
+    assert sr.summarize_slay_results(ks)["applied"]
+    assert panel.btn_undo.isEnabled() and not panel.btn_apply.isEnabled()
+
+    panel._undo()
+    _wait_for(panel, app, pool)
+    assert not sr.summarize_slay_results(ks)["applied"]
+    assert _sha(ks / "spike_clusters.npy") == original
+    assert threads == [True, True]
+    assert relabelled == [str(ks), str(ks)]
     panel.deleteLater()
     app.processEvents()
 

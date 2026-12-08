@@ -1450,10 +1450,20 @@ def refresh_bombcell_after_relabel(ks_folder: str | Path, log_cb: LogCallback | 
     ks = Path(ks_folder)
     if not (ks / "bombcell_labels.csv").is_file():
         return None
-    from .pybombcell_integration import run_pybombcell_on_folder
+    from .pybombcell_integration import (
+        decode_pybombcell_settings_payload,
+        load_pybombcell_manifest,
+        run_pybombcell_on_folder,
+    )
 
-    _say(log_cb, "Recomputing py_bombcell so its labels match the new cluster ids...")
-    payload = run_pybombcell_on_folder(str(ks), save_plots=True, force_recompute=True)
+    # Reuse the thresholds of the previous py_bombcell run on this folder, so a
+    # merge or an undo never silently relabels units with different settings.
+    manifest = load_pybombcell_manifest(ks)
+    stored = manifest.get("settings") if isinstance(manifest, dict) else None
+    settings = decode_pybombcell_settings_payload(stored) if isinstance(stored, dict) and stored else None
+    source = "the previous run's settings" if settings else "default settings (no previous manifest)"
+    _say(log_cb, f"Recomputing py_bombcell with {source} so its labels match the new cluster ids...")
+    payload = run_pybombcell_on_folder(str(ks), save_plots=True, force_recompute=True, settings=settings)
     _say(log_cb, f"py_bombcell refreshed: {payload.get('n_units', 'NA')} units.")
     return payload
 

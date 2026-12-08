@@ -822,8 +822,9 @@ class CurationTab(QtWidgets.QWidget):
             self.settings,
             folders_provider=self._selected_ks_folders,
             log_cb=self._log,
-            open_in_phy=self.open_ks_folder,
+            open_in_phy=self._open_listed_folder_in_phy,
             phy_running=lambda: self.phy_process.state() != QtCore.QProcess.NotRunning,
+            on_relabel=self._on_slay_relabel,
         )
 
         main_sections = QtWidgets.QTabWidget()
@@ -1414,6 +1415,30 @@ class CurationTab(QtWidgets.QWidget):
         self.set_ks_folders([folder])
         if hasattr(self, "_main_sections"):
             self._main_sections.setCurrentIndex(1)
+
+    def _open_listed_folder_in_phy(self, folder: str) -> None:
+        """Launch Phy on ``folder`` without replacing the working folder list."""
+        key = str(folder).lower()
+        if key not in {f.lower() for f in self.ks_folders}:
+            self.set_ks_folders([folder], preserve_existing=True)
+        for row in range(self.list_ks_folders.count()):
+            item = self.list_ks_folders.item(row)
+            if str(item.data(QtCore.Qt.UserRole) or "").lower() == key:
+                self.list_ks_folders.setCurrentItem(item)
+                break
+        self._sync_selected_folder_fields(clear_metrics=False)
+        if hasattr(self, "_main_sections"):
+            self._main_sections.setCurrentIndex(0)
+        self._launch_phy()
+
+    def _on_slay_relabel(self, folder: str) -> None:
+        """SLAy applied or undid merges: drop views that hold the old cluster ids."""
+        shown = self.ed_bomb_folder.text().strip()
+        if shown and Path(shown).resolve() == Path(folder).resolve():
+            self._clear_metrics_state()
+            self._log("Cluster ids changed in this folder; reload Quality review to see the new units.")
+        self._refresh_folder_item_texts()
+        self._update_action_state()
 
     def open_ks_folder(self, folder: str) -> None:
         """Select a single folder, switch to the Phy section, and launch Phy on it."""
