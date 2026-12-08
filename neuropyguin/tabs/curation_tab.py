@@ -1528,6 +1528,39 @@ class CurationTab(QtWidgets.QWidget):
         self.tbl_thresh.resizeColumnsToContents()
         self._updating_table = False
 
+    def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802 - Qt override
+        """Pick up py_bombcell settings edited elsewhere (Preprocessing step card)."""
+        super().showEvent(event)
+        self._reload_pybombcell_settings_if_changed()
+
+    def _reload_pybombcell_settings_if_changed(self) -> None:
+        """Adopt the stored py_bombcell settings when they differ from ours.
+
+        The Preprocessing tab's py_bombcell gear writes the same QSettings key.
+        Without this, the copy held here would be written back by the next
+        edit in this tab and silently undo those changes.
+        """
+        raw = str(self.settings.value("curation/pybombcell_settings_json", "{}") or "{}")
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(parsed, dict):
+            return
+        stored = decode_pybombcell_settings_payload(parsed)
+        # NaN != NaN, so compare the JSON text (NaN serializes identically).
+        if json.dumps(stored, sort_keys=True, default=str) == json.dumps(
+            self._pybombcell_settings, sort_keys=True, default=str
+        ):
+            return
+        self._pybombcell_settings = stored
+        self._populate_pybomb_defaults_table(stored)
+        self._populate_threshold_table_from_pybombcell_settings(stored)
+        self._refresh_folder_item_texts()
+        if not self.metrics_df.empty:
+            self._recompute_preview()
+        self._log("Loaded py_bombcell settings changed from the Preprocessing step card.")
+
     def _restore_settings(self) -> None:
         raw_settings = str(self.settings.value("curation/pybombcell_settings_json", "{}") or "{}")
         try:

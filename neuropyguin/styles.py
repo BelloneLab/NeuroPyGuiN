@@ -658,6 +658,66 @@ QPlainTextEdit[logView="true"] {
     font-family: "Cascadia Mono";
     font-size: 13px;
 }
+QFrame[stepCard="true"] {
+    background: %(surface)s;
+    border: 1px solid %(border_soft)s;
+    border-radius: 10px;
+}
+QFrame[stepCard="true"]:hover {
+    border-color: %(primary_soft)s;
+}
+QFrame[stepCard="true"][stepOn="false"] {
+    background: %(surface_muted)s;
+}
+QFrame[stepCard="true"][stepFlash="true"] {
+    border: 1px solid %(border_focus)s;
+    background: %(primary_tint)s;
+}
+QFrame[stepCard="true"] QCheckBox {
+    font-weight: 600;
+    color: %(text_heading)s;
+    background: transparent;
+}
+QFrame[stepCard="true"][stepOn="false"] QCheckBox {
+    color: %(text_soft)s;
+}
+QLabel[stepBadge="true"] {
+    background: %(primary_tint)s;
+    color: %(primary)s;
+    border: 1px solid %(primary_soft)s;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 700;
+}
+QLabel[stepBadge="true"][stepOn="false"] {
+    background: %(surface_alt)s;
+    color: %(text_muted)s;
+    border-color: %(border_soft)s;
+}
+QLabel[stepHint="true"] {
+    color: %(text_muted)s;
+    font-size: 12px;
+    background: transparent;
+}
+QToolButton[stepTool="true"] {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 0px;
+    margin: 0px;
+}
+QToolButton[stepTool="true"]:hover {
+    background: %(surface_alt)s;
+    border-color: %(border_soft)s;
+}
+QToolButton[stepTool="true"]:pressed {
+    background: %(primary_tint)s;
+    border-color: %(primary_soft)s;
+}
+QToolButton[stepLock="true"]:hover {
+    background: transparent;
+    border-color: transparent;
+}
 QWidget[stepStatusCard="true"] {
     background: %(surface_muted)s;
     border: 1px solid %(border)s;

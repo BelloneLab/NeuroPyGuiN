@@ -40,6 +40,8 @@ from ..preprocessing import (
 )
 from ..flow_layout import FlowLayout
 from ..openephys import discover_openephys_recordings, is_openephys_staged_bin, stage_openephys_recording
+from ..pipeline_order import format_step_order, runnable_order
+from ..pipeline_step_cards import MirroredField, PipelineStepBoard, StepCardSpec, StepSettingsDialog
 from ..side_nav import SideNavStack
 from ..slay_env import describe_slay_environment
 from ..slay_settings_dialog import (
@@ -918,14 +920,12 @@ class PreprocessingTab(QtWidgets.QWidget):
         self.ck_pybomb = QtWidgets.QCheckBox("py_bombcell")
         self.ck_slay = QtWidgets.QCheckBox("SLAy auto-merge")
         self.ck_slay.setToolTip(
-            "Optional curation step, run last: SLAy (Koukuntla et al. 2025) finds units that one neuron "
-            "was split into, from waveform similarity and cross-correlograms. It runs in its own Python "
-            "3.11 environment (set it up once in Curation > SLAy merges). By default it only suggests merges "
-            "(CSV, figures and a 'slay_group' column in phy); applying them is opt-in and undoable."
+            "Optional curation step: SLAy (Koukuntla et al. 2025) finds units that one neuron was split "
+            "into, from waveform similarity and cross-correlograms. It runs where you place it in the list "
+            "(Noise Templates must come before it) and in its own Python 3.11 environment (set it up once "
+            "in Curation > SLAy merges). By default it only suggests merges (CSV, figures and a "
+            "'slay_group' column in phy); applying them is opt-in and undoable."
         )
-        self.btn_slay_settings = QtWidgets.QPushButton("SLAy settings...")
-        self.btn_slay_settings.setProperty("role", "ghost")
-        self.btn_slay_settings.setToolTip("SLAy parameters (shared with Curation > SLAy merges).")
 
         self.ck_catgt.setChecked(True)
         self.ck_ks.setChecked(True)
@@ -944,16 +944,9 @@ class PreprocessingTab(QtWidgets.QWidget):
             "by running the full CatGT AP-processing path. Disable this to regenerate only the extractor text files."
         )
 
-        modules_row = QtWidgets.QVBoxLayout()
-        for w in [self.ck_catgt, self.ck_catgt_extract_only, self.ck_ks, self.ck_post, self.ck_noise, self.ck_wvf, self.ck_qm, self.ck_pybomb, self.ck_tprime]:
-            modules_row.addWidget(w)
-        slay_row = QtWidgets.QHBoxLayout()
-        slay_row.setContentsMargins(0, 0, 0, 0)
-        slay_row.setSpacing(8)
-        slay_row.addWidget(self.ck_slay, 0)
-        slay_row.addWidget(self.btn_slay_settings, 0)
-        slay_row.addStretch(1)
-        modules_row.addLayout(slay_row)
+        # One reorderable card per step: the cards host the checkboxes above,
+        # so persistence and the run config keep reading the same widgets.
+        self.step_board = PipelineStepBoard(self._step_card_specs())
 
         self.cb_ks_ver = QtWidgets.QComboBox()
         self.cb_ks_ver.addItems(["4", "3.0", "2.5", "2.0"])
@@ -1162,11 +1155,15 @@ class PreprocessingTab(QtWidgets.QWidget):
         steps_box = QtWidgets.QGroupBox("Pipeline steps")
         steps_box.setProperty("settingsSection", True)
         steps_layout = QtWidgets.QVBoxLayout(steps_box)
-        steps_hint = QtWidgets.QLabel("Choose the preprocessing modules that should run for every queued recording.")
+        steps_hint = QtWidgets.QLabel(
+            "Tick the steps to run for every queued recording, and use the arrows to set the order the "
+            "steps after sorting run in. Locked steps keep their place because every later step reads "
+            "their output. The gear opens a step's settings."
+        )
         steps_hint.setObjectName("SectionHint")
         steps_hint.setWordWrap(True)
         steps_layout.addWidget(steps_hint)
-        steps_layout.addLayout(modules_row)
+        steps_layout.addWidget(self.step_board)
         config_layout.addWidget(steps_box)
 
         settings_columns = QtWidgets.QHBoxLayout()
@@ -1594,7 +1591,13 @@ class PreprocessingTab(QtWidgets.QWidget):
             page_layout.addStretch(1)
             return page
 
-        params_sections.add_page("Pipeline steps", _new_params_page(steps_box))
+        steps_scroll = QtWidgets.QScrollArea()
+        steps_scroll.setWidgetResizable(True)
+        steps_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        steps_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        steps_scroll.setWidget(_new_params_page(steps_box))
+        self.steps_scroll = steps_scroll
+        params_sections.add_page("Pipeline steps", steps_scroll)
         params_sections.add_page("Run metadata", _new_params_page(acquisition_box))
         params_sections.add_page("Sorting and metrics", _new_params_page(metrics_box))
         params_sections.add_page("Sync and CatGT", _new_params_page(sync_box))
@@ -1667,7 +1670,8 @@ class PreprocessingTab(QtWidgets.QWidget):
         ]:
             checkbox.toggled.connect(lambda _checked=False: self._persist_settings())
         self.ck_slay.toggled.connect(self._on_slay_toggled)
-        self.btn_slay_settings.clicked.connect(self._open_slay_settings)
+        self.step_board.orderChanged.connect(self._on_step_order_changed)
+        self.step_board.settingsRequested.connect(self._open_step_settings)
         self.ck_catgt_extract_only.toggled.connect(self._on_catgt_output_mode_changed)
         self.cb_ks_ver.currentTextChanged.connect(self._persist_settings)
         self.cb_catgt_output_streams.currentIndexChanged.connect(self._on_catgt_output_mode_changed)
@@ -2734,6 +2738,8 @@ class PreprocessingTab(QtWidgets.QWidget):
             run_slay=self.ck_slay.isChecked(),
             slay_settings=load_slay_settings(self.settings),
             slay_python=stored_slay_python(self.settings),
+            step_order=self.step_board.order(),
+            pybombcell_settings=self._stored_pybombcell_settings(),
             ks_ver=self.cb_ks_ver.currentText(),
             gate_string=self.ed_gate.text().strip(),
             trigger_string=self.ed_trigger.text().strip(),
@@ -3206,9 +3212,10 @@ class PreprocessingTab(QtWidgets.QWidget):
     ) -> List[tuple[str, str]]:
         """List the (step_key, label) pairs the worker will run for this config.
 
-        Order mirrors the worker's execution order so the status panel lines up
-        with reported step progress. TPrime is omitted for concatenated runs
-        because they have no continuous sync stream to align against.
+        Order mirrors the worker's execution order (CatGT first, then the
+        user's step order) so the status panel lines up with reported step
+        progress. TPrime is omitted for concatenated runs because they have no
+        continuous sync stream to align against.
         """
         steps: List[tuple[str, str]] = []
         if cfg.run_catgt:
@@ -3220,24 +3227,21 @@ class PreprocessingTab(QtWidgets.QWidget):
         elif cfg.run_catgt_extract_only:
             label = "CatGT extract-only + AP save" if cfg.save_catgt_ap_bin else "CatGT extract-only"
             steps.append(("catgt_extract_only", label))
-        if cfg.run_kilosort:
-            steps.append(("kilosort", "Kilosort"))
-        if cfg.run_kilosort_postproc:
-            steps.append(("kilosort_postproc", "Kilosort Postprocessing"))
-        if cfg.run_noise_templates:
-            steps.append(("noise_templates", "Noise Templates"))
-        if cfg.run_mean_waveforms:
-            steps.append(("mean_waveforms", "Mean Waveforms"))
-        if cfg.run_quality_metrics:
-            steps.append(("quality_metrics", "Quality Metrics"))
-        # Concatenated runs have no continuous sync / nidq stream to align against,
-        # so the worker skips TPrime for them; mirror that in the step panel.
-        if cfg.run_tprime and not is_concat_run:
-            steps.append(("tprime", "TPrime"))
-        if cfg.run_pybombcell:
-            steps.append(("pybombcell", "py_bombcell"))
-        if getattr(cfg, "run_slay", False):
-            steps.append(("slay", "SLAy auto-merge"))
+        later = {
+            "kilosort": ("Kilosort", cfg.run_kilosort),
+            "kilosort_postproc": ("Kilosort Postprocessing", cfg.run_kilosort_postproc),
+            "noise_templates": ("Noise Templates", cfg.run_noise_templates),
+            "mean_waveforms": ("Mean Waveforms", cfg.run_mean_waveforms),
+            "quality_metrics": ("Quality Metrics", cfg.run_quality_metrics),
+            # Concatenated runs have no continuous sync / nidq stream to align
+            # against, so the worker skips TPrime for them; mirror that here.
+            "tprime": ("TPrime", cfg.run_tprime and not is_concat_run),
+            "pybombcell": ("py_bombcell", cfg.run_pybombcell),
+            "slay": ("SLAy auto-merge", getattr(cfg, "run_slay", False)),
+        }
+        enabled = {key: bool(flag) for key, (_label, flag) in later.items()}
+        for key in runnable_order(getattr(cfg, "step_order", None), enabled):
+            steps.append((key, later[key][0]))
         return steps
 
     def _clear_step_status_panel(self) -> None:
@@ -3534,6 +3538,8 @@ class PreprocessingTab(QtWidgets.QWidget):
                 ("preproc/run_slay", self.ck_slay),
             ]:
                 checkbox.setChecked(bool(self.settings.value(key, checkbox.isChecked(), type=bool)))
+            # Missing or stale orders are repaired by the board (pipeline_order rules).
+            self.step_board.set_order(str(self.settings.value("preproc/step_order", "") or ""))
             raw_adv = str(self.settings.value("preproc/ks4_advanced_params_json", "{}"))
             try:
                 self._ks4_adv_params = json.loads(raw_adv) if raw_adv else {}
@@ -3599,6 +3605,7 @@ class PreprocessingTab(QtWidgets.QWidget):
         ]:
             self.settings.setValue(key, checkbox.isChecked())
         self.settings.setValue("preproc/ks4_advanced_params_json", json.dumps(self._ks4_adv_params))
+        self.settings.setValue("preproc/step_order", format_step_order(self.step_board.order()))
         self._settings_sync_timer.start()
 
     def save_settings(self) -> None:
@@ -3708,6 +3715,170 @@ class PreprocessingTab(QtWidgets.QWidget):
                 "SLAy step enabled, but the SLAy environment was not found. Set it up in "
                 "Curation > SLAy merges > Set up environment; otherwise Run queue will ask before running without it."
             )
+
+    # ------------------------------------------------------------------
+    # Pipeline step cards: order and per-step settings
+    # ------------------------------------------------------------------
+
+    def _step_card_specs(self) -> List[StepCardSpec]:
+        """Describe the card of every pipeline step (checkbox, hint, gear tip)."""
+        no_settings = "Runs with the ecephys_spike_sorting defaults; there is nothing to adjust here."
+        return [
+            StepCardSpec("catgt", self.ck_catgt, "Filter, re-reference and extract sync events",
+                         "CatGT setup: gates, probes, filters, reference and event extraction"),
+            StepCardSpec("catgt_extract_only", self.ck_catgt_extract_only,
+                         "Regenerate event files only, without new AP output",
+                         "Extract-only options and the CatGT event setup"),
+            StepCardSpec("kilosort", self.ck_ks, "Spike sorting",
+                         "Kilosort version, detection thresholds, drift correction and time window"),
+            StepCardSpec("kilosort_postproc", self.ck_post, "Remove duplicate spikes", "", no_settings),
+            StepCardSpec("noise_templates", self.ck_noise, "Flag noise-like templates", "", no_settings),
+            StepCardSpec("mean_waveforms", self.ck_wvf, "Mean waveforms and waveform metrics (C_Waves)",
+                         "C_Waves SNR radius"),
+            StepCardSpec("quality_metrics", self.ck_qm, "ISI violations, isolation and amplitude metrics",
+                         "Refractory (ISI) threshold"),
+            StepCardSpec("tprime", self.ck_tprime, "Align event times across streams",
+                         "TPrime sync period and reference stream"),
+            StepCardSpec("pybombcell", self.ck_pybomb, "Classify units: good, MUA, noise, non-somatic",
+                         "py_bombcell thresholds (shared with Curation)"),
+            StepCardSpec("slay", self.ck_slay, "Find units split in two and propose merges",
+                         "SLAy settings (shared with Curation > SLAy merges)"),
+        ]
+
+    def _on_step_order_changed(self, order: List[str]) -> None:
+        """Save the new order and say what will run, in which order."""
+        self._persist_settings()
+        enabled = {
+            "kilosort": self.ck_ks.isChecked(),
+            "kilosort_postproc": self.ck_post.isChecked(),
+            "noise_templates": self.ck_noise.isChecked(),
+            "mean_waveforms": self.ck_wvf.isChecked(),
+            "quality_metrics": self.ck_qm.isChecked(),
+            "tprime": self.ck_tprime.isChecked(),
+            "pybombcell": self.ck_pybomb.isChecked(),
+            "slay": self.ck_slay.isChecked(),
+        }
+        labels = {card.key: card.spec.checkbox.text() for card in map(self.step_board.card, order)}
+        running = [labels[key] for key in runnable_order(order, enabled)]
+        self._append_log("Step order after CatGT: " + (" > ".join(running) if running else "(no steps enabled)"))
+
+    def _open_step_settings(self, step: str) -> None:
+        """Open the settings of ``step`` (the gear on its card)."""
+        if step == "catgt":
+            # The guided CatGT window already holds every CatGT setting.
+            self.btn_configure_catgt.click()
+            return
+        if step == "pybombcell":
+            self._open_pybombcell_settings()
+            return
+        if step == "slay":
+            self._open_slay_settings()
+            return
+
+        catgt_action = ("Configure CatGT...", self.btn_configure_catgt.click)
+        if step == "catgt_extract_only":
+            dialog = StepSettingsDialog(
+                "CatGT extract-only",
+                "Regenerates the event text files (XA/XD/XIA/XID) without repeating filtering. Which "
+                "streams and bits are extracted is part of the CatGT setup.",
+                [
+                    MirroredField(
+                        "Keep CatGT AP bin",
+                        self.ck_save_catgt_ap_bin,
+                        "Keep a *_tcat.imecX.ap.bin on raw input by running the full CatGT AP pass.",
+                    )
+                ],
+                actions=[catgt_action],
+                parent=self,
+            )
+        elif step == "kilosort":
+            dialog = StepSettingsDialog(
+                "Kilosort",
+                "Batch size, drift blocks, time window, duplicate window and template size apply to "
+                "Kilosort 4. Every other KS4 value is under Advanced sorting parameters.",
+                [
+                    MirroredField("Kilosort version", self.cb_ks_ver),
+                    MirroredField("Universal threshold", self.sp_ks_th_universal,
+                                  "Lower thresholds detect more spikes and may increase false detections."),
+                    MirroredField("Learned-template threshold", self.sp_ks_th_learned,
+                                  "Detection around learned templates; lower values can recover weaker units."),
+                    MirroredField("Batch size (samples)", self.sp_ks4_batch_size,
+                                  "Larger batches use more GPU memory."),
+                    MirroredField("Drift correction blocks", self.sp_ks4_nblocks,
+                                  "0 disables drift correction, 1 is rigid, more allows non-rigid correction."),
+                    MirroredField("Sort from", self.sp_ks4_tmin),
+                    MirroredField("Sort until", self.sp_ks4_tmax, "-1 means the end of the recording."),
+                    MirroredField("Duplicate spike window", self.sp_ks4_dup_ms,
+                                  "Same-unit spikes closer than this (ms) are removed as duplicates."),
+                    MirroredField("Min template size (um)", self.sp_ks4_min_template,
+                                  "Smallest Gaussian spatial envelope width for templates."),
+                ],
+                actions=[("Advanced sorting parameters...", self.btn_adv_ks4.click)],
+                parent=self,
+            )
+        elif step == "mean_waveforms":
+            dialog = StepSettingsDialog(
+                "Mean waveforms",
+                "C_Waves averages each cluster's spikes from the binary and computes waveform metrics.",
+                [MirroredField("SNR radius (um)", self.sp_cwaves_um, "Radius used for the waveform SNR.")],
+                parent=self,
+            )
+        elif step == "quality_metrics":
+            dialog = StepSettingsDialog(
+                "Quality metrics",
+                "Allen/IBL cluster metrics: ISI violations, presence ratio, amplitude cutoff and "
+                "PC-based isolation.",
+                [MirroredField("ISI threshold (s)", self.ed_qm_isi,
+                               "Refractory-violation threshold used for ISI and contamination metrics.")],
+                parent=self,
+            )
+        elif step == "tprime":
+            dialog = StepSettingsDialog(
+                "TPrime",
+                "Maps event times from every stream onto the reference stream's clock. The reference "
+                "stream and the event extractors come from the CatGT setup.",
+                [
+                    MirroredField("Sync period (s)", self.ed_sync_period, "Period of the sync pulses."),
+                    MirroredField("Reference stream", self.ed_tostream),
+                    MirroredField("Event extractors", self.ed_ni_extract),
+                ],
+                actions=[catgt_action],
+                parent=self,
+            )
+        else:
+            return
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return
+        if step == "kilosort":
+            # The visible KS4 controls feed the advanced-parameter dict.
+            self._sync_visible_ks4_settings()
+        self._persist_settings()
+        self._append_log(f"{dialog.windowTitle()} settings updated.")
+
+    def _stored_pybombcell_settings(self) -> Dict[str, object]:
+        """py_bombcell parameters saved by Curation (or the card's gear)."""
+        from ..pybombcell_integration import decode_pybombcell_settings_payload
+
+        raw = str(self.settings.value("curation/pybombcell_settings_json", "") or "")
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return decode_pybombcell_settings_payload(parsed) if isinstance(parsed, dict) else {}
+
+    def _open_pybombcell_settings(self) -> None:
+        """Edit the py_bombcell parameters shared with the Curation tab."""
+        from ..pybombcell_integration import normalize_pybombcell_settings
+        from .curation_tab import PyBombcellSettingsDialog
+
+        dialog = PyBombcellSettingsDialog(normalize_pybombcell_settings(self._stored_pybombcell_settings()), self)
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return
+        self.settings.setValue("curation/pybombcell_settings_json", json.dumps(dialog.values()))
+        self.settings.sync()
+        self._append_log("py_bombcell settings saved (shared with Curation; used by the pipeline step).")
 
     def _open_slay_settings(self) -> None:
         """Edit the SLAy settings shared with Curation > SLAy merges."""

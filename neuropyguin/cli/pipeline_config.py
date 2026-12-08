@@ -20,6 +20,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
+from ..pipeline_order import (
+    DEFAULT_STEP_ORDER,
+    normalize_step_order,
+    runnable_order,
+    step_order_problems,
+)
 from ._common import (
     CommandError,
     PROJECT_ROOT,
@@ -32,8 +38,9 @@ from ._common import (
 )
 
 
-#: Pipeline stages in execution order. Each maps to a ``run_<name>`` config field
-#: and is selectable on the command line by this short name.
+#: Pipeline stage names. Each maps to a ``run_<name>`` config field and is
+#: selectable on the command line by this short name. The order they *run* in is
+#: the config's ``step_order`` (see :mod:`neuropyguin.pipeline_order`).
 PIPELINE_STEPS: tuple[str, ...] = (
     "catgt",
     "catgt_extract_only",
@@ -110,6 +117,10 @@ def default_pipeline_settings() -> Dict[str, Any]:
         "run_slay": False,
         "slay_settings": {},
         "slay_python": "",
+        # Run order (pipeline_order.normalize_step_order fixes anything invalid)
+        "step_order": list(DEFAULT_STEP_ORDER),
+        # py_bombcell parameters shared with Curation (empty = bundled defaults)
+        "pybombcell_settings": {},
         # Run identity (per-file values are re-parsed from each bin name)
         "ks_ver": "4",
         "gate_string": "current",
@@ -248,6 +259,21 @@ def settings_pipeline_overrides(settings=None) -> Dict[str, Any]:
             pass
     put_str("slay_python", "slay/python")
 
+    # Step order chosen on the Preprocessing step cards.
+    raw_order = setting_str(store, "preproc/step_order", "")
+    if raw_order:
+        out["step_order"] = normalize_step_order(raw_order)
+
+    # py_bombcell thresholds edited in Curation (or from a step card's gear).
+    raw_bombcell = setting_str(store, "curation/pybombcell_settings_json", "")
+    if raw_bombcell:
+        try:
+            parsed = json.loads(raw_bombcell)
+            if isinstance(parsed, dict):
+                out["pybombcell_settings"] = parsed
+        except ValueError:
+            pass
+
     return out
 
 
@@ -378,6 +404,13 @@ def _apply_cli_overrides(values: Dict[str, Any], args) -> None:
                 slay[name] = raw
         values["slay_settings"] = slay
 
+    if getattr(args, "step_order", None):
+        # Strict: a typo or an impossible order must fail before any data moves.
+        problems = step_order_problems(args.step_order)
+        if problems:
+            raise CommandError("Invalid --step-order. " + " ".join(problems))
+        values["step_order"] = normalize_step_order(args.step_order)
+
     steps = {step: bool(values[f"run_{step}"]) for step in PIPELINE_STEPS}
     steps = resolve_steps(
         steps,
@@ -428,6 +461,15 @@ def build_pipeline_config(args, reporter=None):
         raw = str(values.get(field) or "").strip()
         values[field] = str(Path(raw).expanduser()) if raw else ""
 
+    # Saved settings and --config files are repaired, never trusted.
+    values["step_order"] = normalize_step_order(values.get("step_order"))
+    if isinstance(values.get("pybombcell_settings"), dict) and values["pybombcell_settings"]:
+        from ..pybombcell_integration import decode_pybombcell_settings_payload
+
+        values["pybombcell_settings"] = decode_pybombcell_settings_payload(values["pybombcell_settings"])
+    else:
+        values["pybombcell_settings"] = {}
+
     return EcephysPipelineConfig(**values)
 
 
@@ -469,8 +511,9 @@ def config_as_dict(cfg) -> Dict[str, Any]:
 
 
 def enabled_steps(cfg) -> List[str]:
-    """List the enabled stage names in execution order."""
-    return [step for step in PIPELINE_STEPS if bool(getattr(cfg, f"run_{step}"))]
+    """List the enabled stage names in the order they will run."""
+    enabled = {step: bool(getattr(cfg, f"run_{step}")) for step in PIPELINE_STEPS}
+    return runnable_order(getattr(cfg, "step_order", None), enabled)
 
 
 def add_pipeline_arguments(parser) -> None:
@@ -516,6 +559,15 @@ def add_pipeline_arguments(parser) -> None:
     )
     stages.add_argument("--with", dest="with_steps", help="Additionally enable these comma-separated steps.")
     stages.add_argument("--without", dest="without_steps", help="Disable these comma-separated steps.")
+    stages.add_argument(
+        "--step-order",
+        help=(
+            "Run order of the steps after sorting, comma-separated, e.g. "
+            "'slay,pybombcell,mean_waveforms'. Unlisted steps keep their default place. "
+            "catgt, catgt_extract_only, kilosort and kilosort_postproc always run first, "
+            "and noise_templates must come before slay. Default: " + ",".join(DEFAULT_STEP_ORDER) + "."
+        ),
+    )
 
     run = parser.add_argument_group("run identity")
     run.add_argument("--ks-ver", choices=["4", "3.0", "2.5", "2.0"], help="Kilosort version to drive.")

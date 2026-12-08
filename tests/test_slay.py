@@ -232,6 +232,21 @@ def test_undo_refuses_after_a_later_phy_save_unless_forced(tmp_path: Path) -> No
     assert _sha(ks / "spike_clusters.npy") == original
 
 
+def test_undo_accepts_a_dtype_only_rewrite_by_mean_waveforms(tmp_path: Path) -> None:
+    """Mean Waveforms re-saves spike_clusters.npy as uint32 for C_Waves.
+
+    When SLAy runs before it (a reordered pipeline), that rewrite keeps every
+    cluster id, so Undo must still work without force.
+    """
+    ks = _apply_fixture(tmp_path)
+    original = _sha(ks / "spike_clusters.npy")
+    sr.apply_slay_merges(ks, [[0, 1]])
+    clusters = np.load(ks / "spike_clusters.npy")
+    np.save(ks / "spike_clusters.npy", clusters.astype(np.uint32 if clusters.dtype != np.uint32 else np.int64))
+    sr.undo_slay_merges(ks)  # same ids, different bytes: allowed
+    assert _sha(ks / "spike_clusters.npy") == original
+
+
 def test_apply_rejects_overlapping_or_vanished_units(tmp_path: Path) -> None:
     ks = _apply_fixture(tmp_path)
     with pytest.raises(ValueError, match="more than one"):
@@ -316,6 +331,34 @@ def test_finalize_writes_tables_phy_column_and_figures(tmp_path: Path) -> None:
     summary = sr.summarize_slay_results(ks)
     assert summary["has_results"] and summary["n_merge_groups"] == 2 and not summary["applied"]
     assert sr.load_merge_groups(ks) == [[0, 1], [2, 3]]
+
+
+def test_summary_figure_draws_the_automatic_parameter_panel(tmp_path: Path) -> None:
+    """Automatic parameters (the default) add a grid panel; it must draw."""
+    from neuropyguin.slay_figures import save_slay_figures
+
+    ks = _fake_run(tmp_path)
+    out = sr.slay_output_dir(ks)
+    grid = [
+        {"k1": k1, "k2": 1.0, "merge_threshold": thr, "percent_merged": pm, "recall": rc}
+        for k1, thr, pm, rc in ((0.25, 0.4, 0.05, 0.6), (0.25, 0.5, 0.03, 0.4), (0.5, 0.4, 0.08, 0.7))
+    ]
+    result = {
+        "merge_parameters": {"k1": 0.25, "k2": 1.0, "merge_threshold": 0.4},
+        "parameters_source": "auto",
+        "diagnostics": {"parameter_grid": grid},
+    }
+    figures_out = tmp_path / "auto_figs"
+    figures_out.mkdir()
+    written = save_slay_figures(
+        figures_out,
+        groups=pd.read_csv(out / "slay_merge_groups.csv"),
+        pairs=pd.read_csv(out / "slay_candidate_pairs.csv"),
+        units=pd.read_csv(out / "slay_units.csv"),
+        result=result,
+        request={"settings": {}},
+    )
+    assert any(str(path).endswith("slay_summary.png") for path in written)
 
 
 def test_merge_card_pages_match_cards_by_unit_set(tmp_path: Path) -> None:

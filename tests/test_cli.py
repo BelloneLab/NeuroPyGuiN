@@ -341,7 +341,12 @@ def test_plan_predicts_the_mirrored_output_layout(raw_session: Path, tmp_path: P
 def test_steps_command_lists_all_stages(capsys) -> None:
     assert main(["--json", "preprocess", "steps"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert [row["step"] for row in payload["steps"]] == list(PIPELINE_STEPS)
+    from neuropyguin.pipeline_order import DEFAULT_STEP_ORDER, LOCKED_STEPS
+
+    # Listed in default run order, with the steps --step-order cannot move marked.
+    assert [row["step"] for row in payload["steps"]] == list(DEFAULT_STEP_ORDER)
+    assert set(DEFAULT_STEP_ORDER) == set(PIPELINE_STEPS)
+    assert [row["step"] for row in payload["steps"] if row["place"] == "fixed"] == list(LOCKED_STEPS)
 
 
 def test_build_catgt_renders_a_flag_string(capsys) -> None:

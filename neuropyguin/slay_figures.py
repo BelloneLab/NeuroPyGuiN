@@ -140,11 +140,14 @@ def _panel_autoselect(ax, grid: Sequence[Mapping[str, float]], chosen: Mapping[s
     x = frame["percent_merged"].to_numpy(dtype=float)
     y = frame["recall"].to_numpy(dtype=float)
     ax.scatter(x, y, s=12, color=CANDIDATE, alpha=0.55, linewidths=0, zorder=2, label="parameter grid")
-    pick = (
-        (np.isclose(frame["k1"], chosen.get("k1", np.nan)))
-        & (np.isclose(frame["k2"], chosen.get("k2", np.nan)))
-        & (np.isclose(frame["merge_threshold"], chosen.get("merge_threshold", np.nan)))
-    ).to_numpy()
+    # np.isclose returns a plain array (not a Series) for a column, so combine
+    # with np.asarray rather than .to_numpy().
+    pick = np.asarray(
+        np.isclose(frame["k1"].to_numpy(dtype=float), float(chosen.get("k1", np.nan)))
+        & np.isclose(frame["k2"].to_numpy(dtype=float), float(chosen.get("k2", np.nan)))
+        & np.isclose(frame["merge_threshold"].to_numpy(dtype=float), float(chosen.get("merge_threshold", np.nan))),
+        dtype=bool,
+    )
     if pick.any():
         ax.scatter(x[pick], y[pick], s=40, color=MERGED, edgecolors="white", linewidths=1.0, zorder=3, label="selected")
     lim = max(1e-6, float(np.nanmax(np.r_[x, y, 0.0])))

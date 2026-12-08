@@ -1207,6 +1207,32 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _cluster_values_sha256(path: Path) -> str:
+    """Hash the cluster ids stored in ``path``, ignoring their integer dtype.
+
+    The ecephys mean-waveforms step re-saves ``spike_clusters.npy`` as uint32
+    for C_Waves (and phy saves int32). Those rewrites keep every id, so they
+    must not look like an edit to the Undo guard; a real relabel still does.
+    """
+    values = np.ascontiguousarray(np.load(path, mmap_mode="r").ravel().astype(np.int64))
+    digest = hashlib.sha256()
+    digest.update(str(values.shape).encode("ascii"))
+    digest.update(values.tobytes())
+    return digest.hexdigest()
+
+
+def _clusters_changed_since_apply(clusters_path: Path, state: Mapping[str, object]) -> bool:
+    """True when ``spike_clusters.npy`` holds different ids than SLAy wrote.
+
+    Compares cluster ids when the apply record has their hash; older records
+    only have the file hash, so those fall back to a byte comparison.
+    """
+    expected_values = state.get("spike_clusters_values_sha256")
+    if expected_values:
+        return _cluster_values_sha256(clusters_path) != expected_values
+    return _sha256(clusters_path) != state.get("spike_clusters_sha256")
+
+
 def load_apply_state(ks_folder: str | Path) -> Dict[str, object]:
     """Return the record of applied merges ({} when nothing is applied)."""
     path = slay_output_dir(ks_folder) / _APPLY_STATE
@@ -1376,6 +1402,7 @@ def apply_slay_merges(
         "backup_dir": str(backup),
         "backed_up": backed_up,
         "spike_clusters_sha256": _sha256(clusters_path),
+        "spike_clusters_values_sha256": _cluster_values_sha256(clusters_path),
     }
     (out_dir / _APPLY_STATE).write_text(json.dumps(state, indent=2), encoding="utf-8")
 
@@ -1415,7 +1442,7 @@ def undo_slay_merges(ks_folder: str | Path, *, force: bool = False, log_cb: LogC
     if not state:
         raise RuntimeError("No applied SLAy merges to undo in this folder.")
     clusters_path = ks / "spike_clusters.npy"
-    if not force and clusters_path.is_file() and _sha256(clusters_path) != state.get("spike_clusters_sha256"):
+    if not force and clusters_path.is_file() and _clusters_changed_since_apply(clusters_path, state):
         raise RuntimeError(
             "spike_clusters.npy changed after SLAy applied its merges (for example a phy save). "
             "Undoing would discard those later edits; use force to undo anyway."

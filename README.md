@@ -58,6 +58,18 @@ friends while you get a coffee. Recorded the same neurons across several session
 **Concatenate selected**, and sort them together so units keep the same identity
 across days.
 
+**Steps are cards you can reorder.** *Settings > Pipeline steps* shows one card per
+step: tick it to run it, use the arrows (or Alt+Up / Alt+Down) to change when it runs,
+and click its gear for that step's settings. CatGT, Kilosort and Kilosort
+postprocessing are locked at the top (a padlock says why), because every later step
+reads the files they write. The rest can run in any order, with one rule: Noise
+Templates must come before SLAy, since it looks templates up by cluster id and SLAy
+merges create new ids. A useful swap: put SLAy before the metrics and py_bombcell, so
+they describe the merged units. The order is saved with your settings and used by
+`preprocess run` too (`--step-order slay,pybombcell`; `preprocess steps` lists which
+steps can move). The py_bombcell gear edits the same thresholds as the Curation tab,
+and the pipeline step now uses them.
+
 
 ![Preprocessing tab](./neuropyguin/assets/screenshots/01_preprocessing.png)
 
@@ -451,14 +463,18 @@ joining them would break the refractory period. NeuroPyGuiN runs it in three pla
   selected folders, then review the proposed merge groups next to their waveform
   and cross-correlogram cards. Tick the groups you trust and press *Apply*, or open
   the folder in phy instead.
-- **Preprocessing > Settings > Pipeline steps > SLAy auto-merge**: an optional last
-  step after py_bombcell (off by default). It shares the settings with the Curation page.
+- **Preprocessing > Settings > Pipeline steps > SLAy auto-merge**: an optional step
+  (off by default) that runs last unless you move its card; its gear opens the
+  settings shared with the Curation page. Put it before Mean Waveforms, Quality Metrics
+  and py_bombcell to compute those on the merged units (Noise Templates must stay
+  before it). A dtype-only rewrite of `spike_clusters.npy` by Mean Waveforms does not
+  block *Undo*.
   If the `slay` environment is missing when the queue starts, the window asks whether
   to run the queue without SLAy instead of failing halfway.
 - **The terminal**: `curate slay`, `slay-apply`, `slay-undo`, `slay-summary`,
   `slay-settings`, `slay-setup`, and `--with slay` (plus `--slay-param name=value`)
-  on `preprocess run`. SLAy is opt-in: `--steps all` leaves it out, so add it with
-  `--with slay`. With SLAy on and no environment, `preprocess run` stops before
+  on `preprocess run` (`--step-order` moves it). SLAy is opt-in: `--steps all` leaves
+  it out, so add it with `--with slay`. With SLAy on and no environment, `preprocess run` stops before
   touching any data and says why.
 
 **It runs in its own environment.** SLAy needs Python 3.11, SpikeInterface 0.106

@@ -23,6 +23,7 @@ from typing import Dict, List, Sequence, Tuple
 from PySide6 import QtCore
 from .ecephys_runtime import ecephys_subprocess_env, ensure_ecephys_on_sys_path
 from .ks_output_resolver import archive_output_dir, find_kilosort_output_dir, has_kilosort_output
+from .pipeline_order import DEFAULT_STEP_ORDER, runnable_order
 from .preprocessing import (
     absolute_path,
     catgt_command_for_input_layout,
@@ -274,6 +275,12 @@ class EcephysPipelineConfig:
     slay_settings: Dict[str, object] = field(default_factory=dict)
     # Explicit SLAy interpreter ("" = discover the env automatically).
     slay_python: str = ""
+    # Run order of the steps (see neuropyguin.pipeline_order). The worker
+    # normalizes it, so a stale or hand-edited value can never run an
+    # impossible order; the default is the historical fixed order.
+    step_order: List[str] = field(default_factory=lambda: list(DEFAULT_STEP_ORDER))
+    # py_bombcell parameters shared with Curation (empty = bundled defaults).
+    pybombcell_settings: Dict[str, object] = field(default_factory=dict)
 
 
 class EcephysPipelineWorker(QtCore.QRunnable):
@@ -1793,13 +1800,24 @@ class EcephysPipelineWorker(QtCore.QRunnable):
                         )
                 self._apply_ks4_overrides(module_in, ks4_overrides)
 
+            # ---- Steps after CatGT, in the user's run order -------------------
+            # Every enabled step registers (label, callable, required) in
+            # ``runners``; the loop at the end runs them in the normalized
+            # ``step_order`` (Kilosort and its postprocessing are locked first,
+            # see neuropyguin.pipeline_order). Only Kilosort is required: a
+            # failure there stops the run, any later failure is logged and skipped.
+            runners: Dict[str, Tuple[str, object, bool]] = {}
             for step_key, step_label, module_name in module_steps:
-                execute_step(
-                    step_key,
+                runners[step_key] = (
                     step_label,
                     lambda module_name=module_name: self._run_module(module_name, module_in, module_out, self.job["workdir"]),
-                    required=(step_key == "kilosort"),
+                    step_key == "kilosort",
                 )
+
+            # Shared between the py_bombcell and SLAy steps, whichever runs first:
+            # "merged" is set once SLAy rewrote spike_clusters.npy in this run, and
+            # "bombcell_later" says py_bombcell is still to come after SLAy.
+            slay_state = {"merged": False, "bombcell_later": False}
 
             if run_tprime_effective:
                 def _run_tprime_step() -> None:
@@ -1834,22 +1852,34 @@ class EcephysPipelineWorker(QtCore.QRunnable):
                             ni_extract_string=effective_ni_extract_string,
                         )
 
-                execute_step("tprime", "TPrime", _run_tprime_step, required=False)
+                runners["tprime"] = ("TPrime", _run_tprime_step, False)
 
             if self.cfg.run_pybombcell:
                 from .pybombcell_integration import run_pybombcell_on_folder
 
                 def _run_pybombcell_step() -> None:
                     ks_folder_str = str(ks_folder)
-                    _safe_emit(self.signals.log, f"[{self.job['name']}] Running py_bombcell on {ks_folder_str}")
-                    payload = run_pybombcell_on_folder(ks_folder_str, save_plots=True)
+                    # Saved metrics describe the pre-merge cluster ids after a SLAy
+                    # merge, so reusing them would label clusters that no longer exist.
+                    force = bool(slay_state["merged"])
+                    _safe_emit(
+                        self.signals.log,
+                        f"[{self.job['name']}] Running py_bombcell on {ks_folder_str}"
+                        + (" (recomputing: SLAy merged clusters earlier in this run)" if force else ""),
+                    )
+                    payload = run_pybombcell_on_folder(
+                        ks_folder_str,
+                        save_plots=True,
+                        force_recompute=force,
+                        settings=dict(self.cfg.pybombcell_settings or {}) or None,
+                    )
                     _safe_emit(
                         self.signals.log,
                         f"[{self.job['name']}] py_bombcell done: units={payload.get('n_units', 'NA')} "
                         f"metrics={payload.get('metrics_csv', '')}"
                     )
 
-                execute_step("pybombcell", "py_bombcell", _run_pybombcell_step, required=False)
+                runners["pybombcell"] = ("py_bombcell", _run_pybombcell_step, False)
 
             if self.cfg.run_slay:
                 from .slay_runner import (
@@ -1886,10 +1916,32 @@ class EcephysPipelineWorker(QtCore.QRunnable):
                     )
                     applied = payload.get("applied") or {}
                     if int(applied.get("n_groups", 0) or 0) > 0:
-                        # py_bombcell labels describe the pre-merge ids; recompute them.
-                        refresh_bombcell_after_relabel(str(ks_folder), log_cb=_slay_log)
+                        slay_state["merged"] = True
+                        if slay_state["bombcell_later"]:
+                            # The py_bombcell step still to come recomputes on the
+                            # merged ids; refreshing here would do the work twice.
+                            _slay_log("py_bombcell runs later in this pipeline and will label the merged clusters.")
+                        else:
+                            # py_bombcell labels describe the pre-merge ids; recompute them.
+                            refresh_bombcell_after_relabel(str(ks_folder), log_cb=_slay_log)
 
-                execute_step("slay", "SLAy auto-merge", _run_slay_step, required=False)
+                runners["slay"] = ("SLAy auto-merge", _run_slay_step, False)
+
+            # Run everything that registered, in the normalized user order.
+            run_order = runnable_order(self.cfg.step_order, {key: True for key in runners})
+            slay_state["bombcell_later"] = (
+                "slay" in run_order
+                and "pybombcell" in run_order
+                and run_order.index("pybombcell") > run_order.index("slay")
+            )
+            if run_order:
+                _safe_emit(
+                    self.signals.log,
+                    f"[{self.job['name']}] Run order: " + " > ".join(runners[key][0] for key in run_order),
+                )
+            for step_key in run_order:
+                step_label, step_fn, step_required = runners[step_key]
+                execute_step(step_key, step_label, step_fn, required=step_required)
 
             _safe_emit(
                 self.signals.finished,

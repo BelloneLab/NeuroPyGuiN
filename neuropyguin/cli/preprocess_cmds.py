@@ -26,7 +26,6 @@ from ._common import (
     write_json_file,
 )
 from .pipeline_config import (
-    PIPELINE_STEPS,
     STEP_LABELS,
     build_pipeline_config,
     config_as_dict,
@@ -652,9 +651,21 @@ def _persist_setting(key: str, value: str, reporter: Reporter) -> None:
 
 
 def cmd_steps(args, reporter: Reporter) -> int:
-    """List the pipeline stage names accepted by ``--steps``."""
-    rows = [{"step": step, "description": STEP_LABELS[step]} for step in PIPELINE_STEPS]
-    reporter.emit({"steps": rows}, text=format_table(rows, ["step", "description"]))
+    """List the pipeline stage names accepted by ``--steps``, in default run order.
+
+    The ``place`` column says which steps ``--step-order`` can move.
+    """
+    from ..pipeline_order import DEFAULT_STEP_ORDER, LOCKED_STEPS
+
+    rows = [
+        {
+            "step": step,
+            "place": "fixed" if step in LOCKED_STEPS else "movable",
+            "description": STEP_LABELS[step],
+        }
+        for step in DEFAULT_STEP_ORDER
+    ]
+    reporter.emit({"steps": rows}, text=format_table(rows, ["step", "place", "description"]))
     return 0
 
 
