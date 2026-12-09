@@ -62,6 +62,9 @@ _LIGHT_THEME = {
     "btn_pressed_bottom": "#edf2f9",
     "edge_light": "#d4dfec",
     "edge_shade": "#b3c3d8",
+    "btn_border": "#d4dfec",
+    "tint_border": "#bfd3fb",
+    "tint_edge_light": "#bfd3fb",
     "primary_top": "#3472dd",
     "primary_bottom": "#1a50b8",
     "primary_edge_light": "#7aa6f2",
@@ -123,25 +126,28 @@ _DARK_THEME = {
     "danger": "#f07a72",
     # Same shading for the dark theme. Here the top edge is a thin bright
     # line (the reflection) and the bottom edge falls into shadow.
-    "btn_top": "#2c3a4e",
-    "btn_mid": "#243142",
-    "btn_bottom": "#1a2432",
-    "btn_hover_top": "#364760",
-    "btn_hover_bottom": "#202c3d",
-    "btn_pressed_top": "#141c27",
-    "btn_pressed_bottom": "#212d3d",
-    "edge_light": "#4a5e79",
-    "edge_shade": "#0c1119",
-    "primary_top": "#3c86ff",
-    "primary_bottom": "#2260d2",
-    "primary_edge_light": "#86b4ff",
-    "primary_edge_shade": "#163f8f",
-    "primary_hover_top": "#5594ff",
-    "primary_hover_bottom": "#2c6ce0",
-    "primary_pressed_top": "#1f58c4",
-    "primary_pressed_bottom": "#3a80f5",
-    "tint_top": "#1e3358",
-    "tint_bottom": "#152540",
+    "btn_top": "#3e4f69",
+    "btn_mid": "#2b3a4f",
+    "btn_bottom": "#1f2a3a",
+    "btn_hover_top": "#4d6181",
+    "btn_hover_bottom": "#2a394e",
+    "btn_pressed_top": "#151d29",
+    "btn_pressed_bottom": "#283649",
+    "edge_light": "#7189ab",
+    "edge_shade": "#0b1017",
+    "btn_border": "#44566f",
+    "tint_border": "#4b7acb",
+    "tint_edge_light": "#8ab1f6",
+    "primary_top": "#4f93ff",
+    "primary_bottom": "#1f5cd3",
+    "primary_edge_light": "#b3d1ff",
+    "primary_edge_shade": "#123982",
+    "primary_hover_top": "#78b0ff",
+    "primary_hover_bottom": "#2f70ea",
+    "primary_pressed_top": "#1a4fb6",
+    "primary_pressed_bottom": "#3579ee",
+    "tint_top": "#2c5192",
+    "tint_bottom": "#19335c",
     "card_top": "#1f2a39",
     "card_bottom": "#161f2b",
     "card_off_top": "#161e2a",
@@ -269,7 +275,7 @@ QGroupBox[heroCard="true"]::title {
 QPushButton {
     background: %(btn_bg)s;
     color: %(text_heading)s;
-    border: 1px solid %(border)s;
+    border: 1px solid %(btn_border)s;
     border-top-color: %(edge_light)s;
     border-bottom-color: %(edge_shade)s;
     border-radius: 8px;
@@ -283,12 +289,14 @@ QPushButton:hover {
 }
 QPushButton:pressed {
     background: %(btn_pressed_bg)s;
-    border-color: %(border)s;
+    border-color: %(btn_border)s;
     border-top-color: %(edge_shade)s;
 }
 QPushButton:checked {
     background: %(tint_bg)s;
-    border-color: %(primary_soft)s;
+    border-color: %(tint_border)s;
+    border-top-color: %(tint_edge_light)s;
+    border-bottom-color: %(edge_shade)s;
     color: %(text_heading)s;
 }
 QPushButton:disabled {
@@ -321,7 +329,9 @@ QPushButton[role="primary"]:disabled {
 }
 QPushButton[role="secondary"] {
     background: %(tint_bg)s;
-    border-color: %(primary_soft)s;
+    border-color: %(tint_border)s;
+    border-top-color: %(tint_edge_light)s;
+    border-bottom-color: %(edge_shade)s;
     color: %(text_heading)s;
 }
 QPushButton[role="secondary"]:hover {
