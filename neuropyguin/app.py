@@ -212,11 +212,11 @@ TASKBAR_ICON_REFRESH_MS = (0, 1500, 6000)
 def _keep_taskbar_icon(window: QtWidgets.QWidget) -> None:
     """Give Windows the window icon again once the app has settled.
 
-    The taskbar asks a new window for its icon the moment it appears. The app
-    is still busy then and answers late, and the taskbar settles for its
-    generic program icon and never asks again. Setting the icon once more
-    makes Windows refresh the button (measured on Windows 11: generic icon
-    without this, the penguin with it).
+    On Windows 11 the taskbar button of this app showed the generic program
+    icon although the window carried the right one. Setting the icon again
+    after the window is up makes Windows refresh the button (measured:
+    generic icon without this, the penguin with it). Why the first icon is
+    ignored is not established; a late answer from the busy app is one guess.
     """
     if not sys.platform.startswith("win"):
         return
@@ -1276,10 +1276,8 @@ def main() -> int:
     if not loading_screen.start():
         splash_pixmap = _load_splash_pixmap()
         if not splash_pixmap.isNull():
-            splash = QtWidgets.QSplashScreen(
-                splash_pixmap,
-                QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.FramelessWindowHint,
-            )
+            # Not kept on top: clicking another window sends it behind.
+            splash = QtWidgets.QSplashScreen(splash_pixmap, QtCore.Qt.FramelessWindowHint)
             splash.show()
             splash.showMessage(
                 "Loading NeuroPyGuiN...",

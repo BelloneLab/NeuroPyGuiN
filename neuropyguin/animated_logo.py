@@ -48,6 +48,14 @@ HEADSET_SPIKE_SCALE = 0.55
 HEADSET_LINE_WIDTH = 11.0
 HEADSET_HALO_WIDTH = 20.0
 
+#: Small marks (the 40 pixel one in the header) get bolder traces and bigger
+#: spikes, or the signal would be thinner than a pixel. "Small" is a widget
+#: side below SMALL_MARK_BELOW pixels.
+SMALL_MARK_BELOW = 96
+SMALL_MARK_SPIKE_SCALE = 0.80
+SMALL_MARK_LINE_WIDTH = 17.0
+SMALL_MARK_HALO_WIDTH = 28.0
+
 #: Milliseconds between frames (40 ms is 25 frames per second). One frame of
 #: the header logo costs about one millisecond, so this keeps the animation
 #: near two percent of one processor core.
@@ -648,6 +656,8 @@ def paint_headset(
     phase: float,
     reach: float = HEADSET_REACH,
     scale: float = HEADSET_SPIKE_SCALE,
+    line_width: float = HEADSET_LINE_WIDTH,
+    halo_width: float = HEADSET_HALO_WIDTH,
 ) -> None:
     """Draw the headset and the two traces leaving its ear cups.
 
@@ -668,14 +678,14 @@ def paint_headset(
         path = QtGui.QPainterPath(QtCore.QPointF(source_x, EAR_Y + points[0][1]))
         for distance, height in points[1:]:
             path.lineTo(source_x + direction * distance, EAR_Y + height)
-        painter.strokePath(path, _round_pen(QtGui.QColor(HALO_COLOR), HEADSET_HALO_WIDTH))
+        painter.strokePath(path, _round_pen(QtGui.QColor(HALO_COLOR), halo_width))
         # The logo's colours, teal at the cup, travelling outwards with the signal.
         start = source_x + direction * shift
         gradient = QtGui.QLinearGradient(start, 0.0, start + direction * reach, 0.0)
         gradient.setSpread(QtGui.QGradient.ReflectSpread)
         for position, color in GRADIENT_STOPS:
             gradient.setColorAt(1.0 - position, QtGui.QColor(color))
-        painter.strokePath(path, _round_pen(QtGui.QBrush(gradient), HEADSET_LINE_WIDTH))
+        painter.strokePath(path, _round_pen(QtGui.QBrush(gradient), line_width))
 
     # The band over the head: a dark arc with a light stripe.
     band = QtGui.QPainterPath(QtCore.QPointF(left_x, EAR_Y - cup_height / 2.0 + 6.0))
@@ -860,7 +870,12 @@ class AnimatedLogo(QtWidgets.QWidget):
         # Draw the trace in the logo's own 512-unit coordinates.
         painter.scale(side / VIEW_BOX, side / VIEW_BOX)
         paint_face(painter, eye_openness(self._phase), yawn_amount(self._phase, self.yawn_after, self.yawn_every))
-        if HEADSET:
+        if HEADSET and side < SMALL_MARK_BELOW:
+            paint_headset(
+                painter, self._tapes[0], self._tapes[1], self._phase,
+                scale=SMALL_MARK_SPIKE_SCALE, line_width=SMALL_MARK_LINE_WIDTH, halo_width=SMALL_MARK_HALO_WIDTH,
+            )
+        elif HEADSET:
             paint_headset(painter, self._tapes[0], self._tapes[1], self._phase)
         else:
             paint_trace(painter, self._trace, self._phase)
