@@ -397,6 +397,17 @@ class PipelineStepCard(QtWidgets.QFrame):
 # ---------------------------------------------------------------------------
 
 
+#: Soft shadow under each card, painted by the board. Margins are the room it
+#: needs (left, top, right, bottom); the alphas are per stacked layer.
+_BOARD_MARGINS = (3, 1, 3, 5)
+_CARD_RADIUS = 10.0
+_SHADOW_DROP = 1.5        # the shadow sits this many pixels below the card
+_SHADOW_SPREAD = 4.0      # how far it reaches past the card's edge
+_SHADOW_LAYERS = 4
+_SHADOW_ALPHA_LIGHT = 9   # of 255, per layer (light theme)
+_SHADOW_ALPHA_DARK = 30   # of 255, per layer (dark theme)
+
+
 @dataclass
 class _DragState:
     """What the board remembers while a card is dragged."""
@@ -424,7 +435,9 @@ class PipelineStepBoard(QtWidgets.QWidget):
     ) -> None:
         super().__init__(parent)
         self._layout = QtWidgets.QVBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
+        # A little room around the cards for the soft shadow painted under
+        # each of them (see paintEvent).
+        self._layout.setContentsMargins(*_BOARD_MARGINS)
         self._layout.setSpacing(6)
         self._cards: Dict[str, PipelineStepCard] = {}
         for spec in specs:
@@ -516,6 +529,7 @@ class PipelineStepBoard(QtWidgets.QWidget):
             ghost=ghost,
         )
         card.set_dragging(True)
+        self.update()  # the lifted card's slot loses its shadow
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.ClosedHandCursor)
         QtWidgets.QApplication.instance().installEventFilter(self)
         self._scroll_timer.start()
@@ -652,6 +666,38 @@ class PipelineStepBoard(QtWidgets.QWidget):
             # The board moved under a still mouse: re-run the hit test.
             self._drag_move(drag.key, drag.last_global)
 
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:  # noqa: N802 - Qt override
+        """Paint a soft shadow under every card, as if lit from above.
+
+        The board paints the shadows itself (a few stacked, faint rounded
+        rectangles) instead of giving each card a Qt graphics effect: effects
+        blur the text inside a widget, and a card needs its one effect slot
+        for the faded look while it is dragged.
+        """
+        super().paintEvent(event)
+        app = QtWidgets.QApplication.instance()
+        palette = app.palette() if app is not None else self.palette()
+        dark = palette.color(QtGui.QPalette.Window).lightness() < 128
+        alpha = _SHADOW_ALPHA_DARK if dark else _SHADOW_ALPHA_LIGHT
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        painter.setPen(QtCore.Qt.NoPen)
+        dragged = self._drag.key if self._drag is not None else None
+        for key in self._order:
+            card = self._cards[key]
+            if key == dragged or not card.isVisible():
+                continue  # the empty slot casts no shadow
+            base = QtCore.QRectF(card.geometry()).translated(0, _SHADOW_DROP)
+            for layer in range(_SHADOW_LAYERS):
+                # Wider layers are fainter: together they fade out smoothly.
+                grow = layer * _SHADOW_SPREAD / max(_SHADOW_LAYERS - 1, 1)
+                painter.setBrush(QtGui.QColor(0, 0, 0, alpha))
+                painter.drawRoundedRect(
+                    base.adjusted(-grow * 0.6, -grow * 0.2, grow * 0.6, grow),
+                    _CARD_RADIUS + grow, _CARD_RADIUS + grow,
+                )
+        painter.end()
+
     def _relayout(self) -> None:
         """Re-stack the cards in order and refresh badges and arrows."""
         while self._layout.count():
@@ -661,6 +707,7 @@ class PipelineStepBoard(QtWidgets.QWidget):
             self._layout.addWidget(card)
             card.set_position(position)
             card.set_move_state(can_move_step(self._order, key, -1), can_move_step(self._order, key, +1))
+        self.update()  # the shadows follow the cards
 
 
 # ---------------------------------------------------------------------------

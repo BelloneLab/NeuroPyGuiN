@@ -509,7 +509,13 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
         bar = QtWidgets.QToolBar("Workspace", self)
         bar.setObjectName("WorkspaceToolbar")
         bar.setMovable(False)
-        brand = QtWidgets.QLabel("  NeuroPyGuiN")
+        # The mark with a live spike trace (View > Animate logo switches the
+        # motion off; it then shows the static logo).
+        from neuropyguin.animated_logo import AnimatedLogo
+
+        self.brand_logo = AnimatedLogo(40, bar, animated=self._logo_animation_enabled())
+        bar.addWidget(self.brand_logo)
+        brand = QtWidgets.QLabel("NeuroPyGuiN")
         brand.setObjectName("WorkspaceBrand")
         bar.addWidget(brand)
         context = QtWidgets.QLabel("   NEURAL DATA WORKSPACE")
@@ -596,6 +602,12 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
         theme_menu.addAction(self.act_theme_light)
         theme_menu.addAction(self.act_theme_dark)
         view_menu.addAction(self.act_show_grid)
+        self.act_animate_logo = QtGui.QAction("Animate logo", self)
+        self.act_animate_logo.setCheckable(True)
+        self.act_animate_logo.setChecked(self._logo_animation_enabled())
+        self.act_animate_logo.setStatusTip("Let the spike trace in the header logo scroll like a live recording.")
+        self.act_animate_logo.toggled.connect(self._set_logo_animation)
+        view_menu.addAction(self.act_animate_logo)
 
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction(self.act_doctor)
@@ -1025,14 +1037,49 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
         )
         QtWidgets.QMessageBox.information(self, "NeuroPyGuiN Settings Help", txt)
 
+    def _logo_animation_enabled(self) -> bool:
+        """The saved "Animate logo" choice (on by default)."""
+        return bool(self.settings.value("ui/animate_logo", True, type=bool))
+
+    def _set_logo_animation(self, on: bool) -> None:
+        """Remember the choice and apply it to the header logo."""
+        self.settings.setValue("ui/animate_logo", bool(on))
+        logo = getattr(self, "brand_logo", None)
+        if logo is not None:
+            logo.set_animated(bool(on))
+
     def _show_about(self) -> None:
-        txt = (
-            "NeuroPyGuiN\n\n"
-            "Integrated preprocessing, curation, quality-metrics, and post-processing GUI for Neuropixels workflows.\n\n"
-            f"Python {sys.version.split()[0]}\n"
-            f"Qt {QtCore.qVersion()}"
+        """About box with a large copy of the (animated) mark."""
+        from neuropyguin.animated_logo import AnimatedLogo
+
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("About NeuroPyGuiN")
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.setContentsMargins(28, 24, 28, 20)
+        layout.setSpacing(10)
+        logo = AnimatedLogo(200, dialog, animated=self._logo_animation_enabled())
+        layout.addWidget(logo, 0, QtCore.Qt.AlignHCenter)
+        title = QtWidgets.QLabel("NeuroPyGuiN", dialog)
+        title.setObjectName("WorkspaceTitle")
+        title.setAlignment(QtCore.Qt.AlignHCenter)
+        layout.addWidget(title)
+        body = QtWidgets.QLabel(
+            "Integrated preprocessing, curation, quality-metrics, and post-processing GUI "
+            "for Neuropixels workflows.",
+            dialog,
         )
-        QtWidgets.QMessageBox.about(self, "About NeuroPyGuiN", txt)
+        body.setWordWrap(True)
+        body.setAlignment(QtCore.Qt.AlignHCenter)
+        body.setMinimumWidth(360)
+        layout.addWidget(body)
+        versions = QtWidgets.QLabel(f"Python {sys.version.split()[0]}  |  Qt {QtCore.qVersion()}", dialog)
+        versions.setObjectName("SectionHint")
+        versions.setAlignment(QtCore.Qt.AlignHCenter)
+        layout.addWidget(versions)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok, dialog)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons, 0, QtCore.Qt.AlignHCenter)
+        dialog.exec()
 
     @staticmethod
     def _terminate_qprocess(process: QtCore.QProcess | None, timeout_ms: int = 1000) -> None:

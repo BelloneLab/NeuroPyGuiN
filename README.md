@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./neuropyguin/assets/neuropyguin-logo.svg" alt="NeuroPyGuiN" width="720">
+<img src="./neuropyguin/assets/neuropyguin-logo-animated.svg" alt="NeuroPyGuiN" width="720">
 
 # NeuroPyGuiN
 
@@ -205,7 +205,8 @@ with the original toolchain.
 - **Curation that respects your time.** Bombcell metrics and labels, live threshold previews, and a one-click jump into phy.
 - **Plots on tap.** Post-processing figures refresh automatically as you change settings. No "compute" button hunting.
 - **Anatomy, finally easy.** AP_histology and IBL alignment, reimagined as one elegant tab, with the per-channel region map a click away.
-- **Looks good doing it.** Light and dark themes across every view.
+- **Looks good doing it.** Light and dark themes across every view. Buttons and cards are shaded as if lit from above,
+  and the header logo's spike trace scrolls like a live recording (*View > Animate logo* turns the motion off).
 
 ## 🚀 Installation
 

@@ -51,6 +51,37 @@ _LIGHT_THEME = {
     "dropzone_border": "#c7d9f5",
     "menu_hover": "#ebf2fc",
     "danger": "#c2413b",
+    # "Light from above" shading. Raised things (buttons, cards, tabs) are
+    # lighter at the top and darker at the bottom, with a shaded bottom edge.
+    "btn_top": "#ffffff",
+    "btn_mid": "#f5f8fc",
+    "btn_bottom": "#e3eaf4",
+    "btn_hover_top": "#ffffff",
+    "btn_hover_bottom": "#d8e4f6",
+    "btn_pressed_top": "#d9e2ee",
+    "btn_pressed_bottom": "#edf2f9",
+    "edge_light": "#d4dfec",
+    "edge_shade": "#b3c3d8",
+    "primary_top": "#3472dd",
+    "primary_bottom": "#1a50b8",
+    "primary_edge_light": "#7aa6f2",
+    "primary_edge_shade": "#143f93",
+    "primary_hover_top": "#4380e8",
+    "primary_hover_bottom": "#245ecd",
+    "primary_pressed_top": "#164aa3",
+    "primary_pressed_bottom": "#2a63d0",
+    "tint_top": "#f4f8ff",
+    "tint_bottom": "#dde8fc",
+    "card_top": "#ffffff",
+    "card_bottom": "#f1f5fb",
+    "card_off_top": "#f8fafd",
+    "card_off_bottom": "#eef2f8",
+    "card_edge_light": "#e3ebf4",
+    "card_edge_shade": "#c3d0e2",
+    "panel_bottom": "#f8fafd",
+    "tab_top": "#f2f6fb",
+    "tab_bottom": "#e2e9f4",
+    "chunk_top": "#6aa0f2",
 }
 
 _DARK_THEME = {
@@ -90,6 +121,37 @@ _DARK_THEME = {
     "dropzone_border": "#345277",
     "menu_hover": "#223042",
     "danger": "#f07a72",
+    # Same shading for the dark theme. Here the top edge is a thin bright
+    # line (the reflection) and the bottom edge falls into shadow.
+    "btn_top": "#2c3a4e",
+    "btn_mid": "#243142",
+    "btn_bottom": "#1a2432",
+    "btn_hover_top": "#364760",
+    "btn_hover_bottom": "#202c3d",
+    "btn_pressed_top": "#141c27",
+    "btn_pressed_bottom": "#212d3d",
+    "edge_light": "#4a5e79",
+    "edge_shade": "#0c1119",
+    "primary_top": "#3c86ff",
+    "primary_bottom": "#2260d2",
+    "primary_edge_light": "#86b4ff",
+    "primary_edge_shade": "#163f8f",
+    "primary_hover_top": "#5594ff",
+    "primary_hover_bottom": "#2c6ce0",
+    "primary_pressed_top": "#1f58c4",
+    "primary_pressed_bottom": "#3a80f5",
+    "tint_top": "#1e3358",
+    "tint_bottom": "#152540",
+    "card_top": "#1f2a39",
+    "card_bottom": "#161f2b",
+    "card_off_top": "#161e2a",
+    "card_off_bottom": "#111823",
+    "card_edge_light": "#3f5169",
+    "card_edge_shade": "#0a0f16",
+    "panel_bottom": "#151d28",
+    "tab_top": "#202b3b",
+    "tab_bottom": "#161f2c",
+    "chunk_top": "#7db3ff",
 }
 
 
@@ -157,7 +219,8 @@ QTabBar::tab {
     border-bottom: none;
     border-top-left-radius: 14px;
     border-top-right-radius: 14px;
-    background: %(window_alt)s;
+    border-top-color: %(edge_light)s;
+    background: %(tab_bg)s;
     color: %(text_soft)s;
     font-weight: 600;
 }
@@ -174,7 +237,7 @@ QGroupBox {
     border-radius: 8px;
     margin-top: 16px;
     padding: 18px 18px 16px 18px;
-    background: %(surface)s;
+    background: %(panel_bg)s;
     color: %(text_heading)s;
     font-size: 15px;
     font-weight: 700;
@@ -184,9 +247,11 @@ QGroupBox::title {
     subcontrol-position: top left;
     left: 14px;
     padding: 4px 11px;
-    background: %(window_bg)s;
+    background: %(btn_bg)s;
     color: %(text_heading)s;
     border: 1px solid %(border)s;
+    border-top-color: %(edge_light)s;
+    border-bottom-color: %(edge_shade)s;
     border-radius: 11px;
 }
 QGroupBox[settingsSection="true"] {
@@ -198,27 +263,31 @@ QGroupBox[heroCard="true"] {
     border-color: %(primary_soft)s;
 }
 QGroupBox[heroCard="true"]::title {
-    background: %(primary_tint)s;
+    background: %(tint_bg)s;
     border-color: %(primary_soft)s;
 }
 QPushButton {
-    background: %(surface_alt)s;
+    background: %(btn_bg)s;
     color: %(text_heading)s;
     border: 1px solid %(border)s;
+    border-top-color: %(edge_light)s;
+    border-bottom-color: %(edge_shade)s;
     border-radius: 8px;
     padding: 9px 15px;
     font-weight: 600;
     min-height: 20px;
 }
 QPushButton:hover {
-    background: %(window_alt)s;
+    background: %(btn_hover_bg)s;
     border-color: %(border_focus)s;
 }
 QPushButton:pressed {
-    background: %(surface_muted)s;
+    background: %(btn_pressed_bg)s;
+    border-color: %(border)s;
+    border-top-color: %(edge_shade)s;
 }
 QPushButton:checked {
-    background: %(primary_tint)s;
+    background: %(tint_bg)s;
     border-color: %(primary_soft)s;
     color: %(text_heading)s;
 }
@@ -228,17 +297,22 @@ QPushButton:disabled {
     color: %(text_muted)s;
 }
 QPushButton[role="primary"] {
-    background: %(primary)s;
+    background: %(primary_bg)s;
     color: %(text_invert)s;
     border: 1px solid %(primary)s;
+    border-top-color: %(primary_edge_light)s;
+    border-bottom-color: %(primary_edge_shade)s;
 }
 QPushButton[role="primary"]:hover {
-    background: %(primary_hover)s;
+    background: %(primary_hover_bg)s;
     border-color: %(primary_hover)s;
+    border-top-color: %(primary_edge_light)s;
+    border-bottom-color: %(primary_edge_shade)s;
 }
 QPushButton[role="primary"]:pressed {
-    background: %(primary_pressed)s;
+    background: %(primary_pressed_bg)s;
     border-color: %(primary_pressed)s;
+    border-top-color: %(primary_edge_shade)s;
 }
 QPushButton[role="primary"]:disabled {
     background: %(primary_disabled)s;
@@ -246,12 +320,21 @@ QPushButton[role="primary"]:disabled {
     color: %(text_invert)s;
 }
 QPushButton[role="secondary"] {
-    background: %(primary_tint)s;
+    background: %(tint_bg)s;
     border-color: %(primary_soft)s;
     color: %(text_heading)s;
 }
 QPushButton[role="secondary"]:hover {
-    background: %(surface_alt)s;
+    background: %(btn_hover_bg)s;
+    border-color: %(border_focus)s;
+}
+QPushButton[role="secondary"]:pressed {
+    background: %(btn_pressed_bg)s;
+}
+QPushButton[role="secondary"]:disabled {
+    background: %(surface_muted)s;
+    border-color: %(border_soft)s;
+    color: %(text_muted)s;
 }
 QPushButton[role="ghost"] {
     background: transparent;
@@ -263,8 +346,10 @@ QPushButton[role="ghost"]:hover {
     border-color: %(border_soft)s;
 }
 QFrame[navRail="true"] {
-    background: %(surface)s;
+    background: %(panel_bg)s;
     border: 1px solid %(border_soft)s;
+    border-top-color: %(card_edge_light)s;
+    border-bottom-color: %(card_edge_shade)s;
     border-radius: 8px;
 }
 QFrame[navRail="true"][compactRail="true"] {
@@ -290,8 +375,11 @@ QPushButton[navButton="true"]:hover {
     background: %(surface_alt)s;
     border-color: %(border_soft)s;
 }
+QPushButton[navButton="true"]:pressed {
+    background: %(btn_pressed_bg)s;
+}
 QPushButton[navButton="true"]:checked {
-    background: %(primary_tint)s;
+    background: %(tint_bg)s;
     border-color: %(primary_soft)s;
     color: %(text_heading)s;
 }
@@ -369,7 +457,7 @@ QCheckBox::indicator {
     background: %(surface_raised)s;
 }
 QCheckBox::indicator:checked {
-    background: %(primary)s;
+    background: %(primary_bg)s;
     border-color: %(primary)s;
 }
 QCheckBox::indicator:hover {
@@ -548,7 +636,7 @@ QToolButton[helpButton="true"] {
     max-height: 22px;
     border: 1px solid %(help_border)s;
     border-radius: 11px;
-    background: %(help_bg)s;
+    background: %(btn_bg)s;
     color: %(text_soft)s;
     font-weight: 700;
     font-size: 12px;
@@ -608,7 +696,7 @@ QProgressBar {
 }
 QProgressBar::chunk {
     border-radius: 9px;
-    background: %(progress_chunk)s;
+    background: %(chunk_bg)s;
 }
 QProgressBar[footerProgress="true"] {
     border: none;
@@ -631,7 +719,7 @@ QProgressBar[stepProgress="true"] {
 }
 QProgressBar[stepProgress="true"]::chunk {
     border-radius: 5px;
-    background: %(progress_chunk)s;
+    background: %(chunk_bg)s;
 }
 QMenu {
     background: %(window_elevated)s;
@@ -661,19 +749,21 @@ QPlainTextEdit[logView="true"] {
     font-size: 13px;
 }
 QFrame[stepCard="true"] {
-    background: %(surface)s;
+    background: %(card_bg)s;
     border: 1px solid %(border_soft)s;
+    border-top-color: %(card_edge_light)s;
+    border-bottom-color: %(card_edge_shade)s;
     border-radius: 10px;
 }
 QFrame[stepCard="true"]:hover {
     border-color: %(primary_soft)s;
 }
 QFrame[stepCard="true"][stepOn="false"] {
-    background: %(surface_muted)s;
+    background: %(card_off_bg)s;
 }
 QFrame[stepCard="true"][stepFlash="true"] {
     border: 1px solid %(border_focus)s;
-    background: %(primary_tint)s;
+    background: %(tint_bg)s;
 }
 QFrame[stepCard="true"][stepDragging="true"] {
     background: %(primary_tint)s;
@@ -699,7 +789,7 @@ QFrame[stepCard="true"][stepOn="false"] QCheckBox {
     color: %(text_soft)s;
 }
 QLabel[stepBadge="true"] {
-    background: %(primary_tint)s;
+    background: %(tint_bg)s;
     color: %(primary)s;
     border: 1px solid %(primary_soft)s;
     border-radius: 12px;
@@ -741,8 +831,10 @@ QWidget[stepStatusCard="true"] {
     border-radius: 8px;
 }
 QWidget[stepStatusItem="true"] {
-    background: %(surface_raised)s;
+    background: %(card_bg)s;
     border: 1px solid %(border_soft)s;
+    border-top-color: %(card_edge_light)s;
+    border-bottom-color: %(card_edge_shade)s;
     border-radius: 14px;
 }
 QLabel#StepStatusRunName {
@@ -778,9 +870,36 @@ def _theme_tokens(theme: str) -> Dict[str, str]:
 _ASSET_DIR = Path(__file__).resolve().parent / "assets"
 
 
+def _vertical_gradient(*colors: str) -> str:
+    """A top-to-bottom QSS gradient through ``colors`` (evenly spaced)."""
+    last = max(len(colors) - 1, 1)
+    stops = ", ".join(f"stop:{index / last:g} {color}" for index, color in enumerate(colors))
+    return f"qlineargradient(x1:0, y1:0, x2:0, y2:1, {stops})"
+
+
+#: Background gradients built from the shading tokens: name -> token names,
+#: listed top to bottom. The template uses them as ``btn_bg``, ``card_bg`` and so on.
+_GRADIENTS = {
+    "btn_bg": ("btn_top", "btn_mid", "btn_bottom"),
+    "btn_hover_bg": ("btn_hover_top", "btn_hover_bottom"),
+    "btn_pressed_bg": ("btn_pressed_top", "btn_pressed_bottom"),
+    "primary_bg": ("primary_top", "primary_bottom"),
+    "primary_hover_bg": ("primary_hover_top", "primary_hover_bottom"),
+    "primary_pressed_bg": ("primary_pressed_top", "primary_pressed_bottom"),
+    "tint_bg": ("tint_top", "tint_bottom"),
+    "card_bg": ("card_top", "card_bottom"),
+    "card_off_bg": ("card_off_top", "card_off_bottom"),
+    "panel_bg": ("surface", "panel_bottom"),
+    "tab_bg": ("tab_top", "tab_bottom"),
+    "chunk_bg": ("chunk_top", "progress_chunk"),
+}
+
+
 def build_app_qss(theme: str) -> str:
     """Render the application style sheet for ``theme`` as a QSS string."""
     tokens = _theme_tokens(theme)
+    for name, parts in _GRADIENTS.items():
+        tokens[name] = _vertical_gradient(*(tokens[part] for part in parts))
     # Combo-box chevron: a small SVG tinted to match the theme's soft text color.
     variant = "dark" if str(theme).lower().startswith("dark") else "light"
     tokens["combo_arrow"] = (_ASSET_DIR / f"chevron-down-{variant}.svg").as_posix()
