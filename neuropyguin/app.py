@@ -1080,6 +1080,9 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
         buttons.accepted.connect(dialog.accept)
         layout.addWidget(buttons, 0, QtCore.Qt.AlignHCenter)
         dialog.exec()
+        # Free the box (and stop its logo timer) instead of keeping one more
+        # hidden child of the main window per opening.
+        dialog.deleteLater()
 
     @staticmethod
     def _terminate_qprocess(process: QtCore.QProcess | None, timeout_ms: int = 1000) -> None:
