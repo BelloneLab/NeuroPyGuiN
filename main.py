@@ -73,6 +73,29 @@ def _run_cli(argv: list[str]) -> int:
     return int(cli_main(argv))
 
 
+def _start_loading_screen() -> None:
+    """Show the animated loading screen before the slow imports begin.
+
+    It runs in a helper process (see neuropyguin/splash.py), so it keeps
+    moving while this program imports its libraries and builds its window.
+    Any failure here is ignored: the app then starts with the still picture.
+    """
+    try:
+        from neuropyguin import splash
+        splash.start()
+    except Exception:
+        pass
+
+
+def _close_loading_screen() -> None:
+    """Take the loading screen down when start-up stops early."""
+    try:
+        from neuropyguin import splash
+        splash.close()
+    except Exception:
+        pass
+
+
 def _entry() -> int:
     try:
         from neuropyguin._diagnostics import install_crash_logging
@@ -87,9 +110,11 @@ def _entry() -> int:
     if argv:
         return _run_cli(argv)
 
+    _start_loading_screen()
     try:
         from neuropyguin.app import main
     except Exception as exc:
+        _close_loading_screen()
         if _qt_import_failure(exc):
             relaunched = _maybe_relaunch_in_supported_env()
             if relaunched is not None:

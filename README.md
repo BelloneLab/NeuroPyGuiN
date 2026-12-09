@@ -206,7 +206,9 @@ with the original toolchain.
 - **Plots on tap.** Post-processing figures refresh automatically as you change settings. No "compute" button hunting.
 - **Anatomy, finally easy.** AP_histology and IBL alignment, reimagined as one elegant tab, with the per-channel region map a click away.
 - **Looks good doing it.** Light and dark themes across every view. Buttons and cards are shaded as if lit from above,
-  and the header logo's spike trace scrolls like a live recording (*View > Animate logo* turns the motion off).
+  and the penguin is alive: it wears a recording headset, spikes travel out of both ear cups, it breathes,
+  blinks, and yawns when loading takes long (*View > Animate logo* turns the motion off). The loading screen
+  animates while the app starts and goes behind other windows when you click them.
 
 ## 🚀 Installation
 

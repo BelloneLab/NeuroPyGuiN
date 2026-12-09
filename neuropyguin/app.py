@@ -154,12 +154,28 @@ STARTUP_TAB_OPTIONS = ["Last Used", *TAB_TITLES]
 PLOT_THEME_OPTIONS = ["Light", "Dark"]
 ASSET_DIR = Path(__file__).resolve().parent / "assets"
 SMALL_APP_ICON_PATH = ASSET_DIR / "neuropyguin-icon.svg"
+# The same icon as a multi-size Windows .ico (made by install/prepare_icon.py).
+WINDOWS_APP_ICON_PATH = ASSET_DIR / "neuropyguin.ico"
 BIG_SPLASH_IMAGE_PATH = ASSET_DIR / "neuropyguin-logo.svg"
 WINDOWS_APP_ID = "BelloneLab.NeuroPyGuiN"
 
+# Header row (logo and name left of the tabs, action search right of them).
+HEADER_LOGO_SIZE = 40                    # side of the animated mark, pixels
+HEADER_BRAND_MARGINS = (14, 6, 22, 4)    # left, top, right, bottom around logo + name
+HEADER_SEARCH_MARGINS = (12, 6, 14, 4)   # same, around the "Find an action" button
+
 
 def _load_app_icon() -> QtGui.QIcon:
-    """Keep the SVG icon vector-backed so Qt can render every taskbar size sharply."""
+    """The window and taskbar icon.
+
+    On Windows the multi-size .ico is used: the Windows 11 taskbar showed its
+    generic program icon for windows whose icon came from the SVG, and the
+    penguin with the .ico. Elsewhere the SVG stays, sharp at every size.
+    """
+    if sys.platform.startswith("win") and WINDOWS_APP_ICON_PATH.is_file():
+        icon = QtGui.QIcon(str(WINDOWS_APP_ICON_PATH))
+        if not icon.isNull():
+            return icon
     if not SMALL_APP_ICON_PATH.is_file():
         return QtGui.QIcon()
     return QtGui.QIcon(str(SMALL_APP_ICON_PATH))
@@ -187,6 +203,31 @@ def _load_splash_pixmap() -> QtGui.QPixmap:
     painter.end()
     pixmap.setDevicePixelRatio(ratio)
     return pixmap
+
+
+#: When to hand Windows the window icon again after the window appears (ms).
+TASKBAR_ICON_REFRESH_MS = (0, 1500, 6000)
+
+
+def _keep_taskbar_icon(window: QtWidgets.QWidget) -> None:
+    """Give Windows the window icon again once the app has settled.
+
+    The taskbar asks a new window for its icon the moment it appears. The app
+    is still busy then and answers late, and the taskbar settles for its
+    generic program icon and never asks again. Setting the icon once more
+    makes Windows refresh the button (measured on Windows 11: generic icon
+    without this, the penguin with it).
+    """
+    if not sys.platform.startswith("win"):
+        return
+
+    def refresh() -> None:
+        icon = _load_app_icon()
+        if not icon.isNull():
+            window.setWindowIcon(icon)
+
+    for delay in TASKBAR_ICON_REFRESH_MS:
+        QtCore.QTimer.singleShot(delay, window, refresh)
 
 
 def _set_windows_taskbar_app_id() -> None:
@@ -356,7 +397,9 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
             self.settings.sync()
 
         tabs = QtWidgets.QTabWidget()
-        tabs.setDocumentMode(True)
+        # Not document mode: that mode rules a line across the whole header row.
+        tabs.setDocumentMode(False)
+        tabs.tabBar().setDrawBase(False)
         self.pre_tab = PreprocessingTab(thread_pool)
         self.cur_tab = CurationTab(thread_pool)
         self.post_tab = PostProcessingTab(thread_pool)
@@ -372,7 +415,7 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
 
         self._build_actions()
         self._build_menu_bar()
-        self._build_workspace_toolbar()
+        self._build_workspace_header()
 
         self.pre_tab.openCurationRequested.connect(self._open_curation)
         self.pre_tab.openPostProcessingRequested.connect(self._open_postprocessing)
@@ -504,31 +547,38 @@ class NeuroPyGuiNMainWindow(QtWidgets.QMainWindow):
         self.act_about = QtGui.QAction("About NeuroPyGuiN", self)
         self.act_about.triggered.connect(self._show_about)
 
-    def _build_workspace_toolbar(self) -> None:
-        """Expose global search and workflow context above the analytical workspace."""
-        bar = QtWidgets.QToolBar("Workspace", self)
-        bar.setObjectName("WorkspaceToolbar")
-        bar.setMovable(False)
+    def _build_workspace_header(self) -> None:
+        """Put the brand and the action search on the same row as the tabs.
+
+        The logo and name sit in the tab row's left corner and the search
+        button in its right corner, so the header costs no row of its own.
+        """
         # The mark with a live spike trace (View > Animate logo switches the
         # motion off; it then shows the static logo).
         from neuropyguin.animated_logo import AnimatedLogo
 
-        self.brand_logo = AnimatedLogo(40, bar, animated=self._logo_animation_enabled())
-        bar.addWidget(self.brand_logo)
+        brand_box = QtWidgets.QWidget(self.tabs)
+        brand_box.setObjectName("WorkspaceBrandBox")
+        brand_row = QtWidgets.QHBoxLayout(brand_box)
+        brand_row.setContentsMargins(*HEADER_BRAND_MARGINS)
+        brand_row.setSpacing(10)
+        self.brand_logo = AnimatedLogo(HEADER_LOGO_SIZE, brand_box, animated=self._logo_animation_enabled())
+        brand_row.addWidget(self.brand_logo)
         brand = QtWidgets.QLabel("NeuroPyGuiN")
         brand.setObjectName("WorkspaceBrand")
-        bar.addWidget(brand)
-        context = QtWidgets.QLabel("   NEURAL DATA WORKSPACE")
-        context.setObjectName("WorkspaceEyebrow")
-        bar.addWidget(context)
-        spacer = QtWidgets.QWidget()
-        spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
-        bar.addWidget(spacer)
+        brand_row.addWidget(brand)
+        self.tabs.setCornerWidget(brand_box, QtCore.Qt.TopLeftCorner)
+
+        search_box = QtWidgets.QWidget(self.tabs)
+        search_box.setObjectName("WorkspaceSearchBox")
+        search_row = QtWidgets.QHBoxLayout(search_box)
+        search_row.setContentsMargins(*HEADER_SEARCH_MARGINS)
         search = QtWidgets.QPushButton("Find an action   Ctrl+K")
         search.setProperty("role", "secondary")
         search.clicked.connect(self._open_command_palette)
-        bar.addWidget(search)
-        self.addToolBar(QtCore.Qt.TopToolBarArea, bar)
+        search_row.addWidget(search)
+        self.tabs.setCornerWidget(search_box, QtCore.Qt.TopRightCorner)
+
         self.act_find_action = QtGui.QAction("Find an action...", self)
         self.act_find_action.setShortcut("Ctrl+K")
         self.act_find_action.triggered.connect(self._open_command_palette)
@@ -1215,24 +1265,41 @@ def main() -> int:
     if fusion is not None:
         app.setStyle(fusion)
     app.setFont(QtGui.QFont("Segoe UI", 10))
+    # The animated loading screen lives in a helper process (neuropyguin/splash.py)
+    # and is normally already up, started by main.py before the slow imports.
+    # start() covers other entry points; when no helper can run, fall back to
+    # the still picture, which cannot move because building the window below
+    # keeps this program busy.
+    from neuropyguin import splash as loading_screen
+
     splash = None
-    splash_pixmap = _load_splash_pixmap()
-    if not splash_pixmap.isNull():
-        splash = QtWidgets.QSplashScreen(
-            splash_pixmap,
-            QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.FramelessWindowHint,
-        )
-        splash.show()
-        splash.showMessage(
-            "Loading NeuroPyGuiN...",
-            QtCore.Qt.AlignBottom | QtCore.Qt.AlignHCenter,
-            QtGui.QColor("#f4f7ff"),
-        )
+    if not loading_screen.start():
+        splash_pixmap = _load_splash_pixmap()
+        if not splash_pixmap.isNull():
+            splash = QtWidgets.QSplashScreen(
+                splash_pixmap,
+                QtCore.Qt.WindowStaysOnTopHint | QtCore.Qt.FramelessWindowHint,
+            )
+            splash.show()
+            splash.showMessage(
+                "Loading NeuroPyGuiN...",
+                QtCore.Qt.AlignBottom | QtCore.Qt.AlignHCenter,
+                QtGui.QColor(loading_screen.CAPTION_COLOR),
+            )
+            app.processEvents()
+    try:
+        win = NeuroPyGuiNMainWindow()
+        win.showMaximized()
+        win.raise_()
+        win.activateWindow()
+        # Let the window paint once, so the loading screen fades onto the app
+        # and not onto an empty frame.
         app.processEvents()
-    win = NeuroPyGuiNMainWindow()
-    win.showMaximized()
+    finally:
+        loading_screen.close()
     if splash is not None:
         splash.finish(win)
+    _keep_taskbar_icon(win)
     exit_code = int(app.exec())
     _final_process_exit(win, exit_code)
 

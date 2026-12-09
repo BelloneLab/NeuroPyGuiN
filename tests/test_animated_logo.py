@@ -53,7 +53,7 @@ def test_trace_is_repeatable_moves_and_stays_inside_the_logo() -> None:
     assert later != first
     assert trace.polyline(7.5) == later                      # same time, same picture
     assert logo.SpikeTrace().polyline(7.5) == later          # also from a fresh tape
-    tallest = max(abs(dy) for _dx, dy in logo.SPIKE_KNOTS) + logo.NOISE_AMPLITUDE
+    tallest = max(abs(dy) for _dx, dy in logo.SPIKE_KNOTS + logo.SPIKE_WAVEFORM) + logo.NOISE_AMPLITUDE
     for t in (0.3, 2.0, 7.5, 31.0, 123.4):
         points = trace.polyline(t)
         xs = [x for x, _y in points]
@@ -72,8 +72,8 @@ def test_long_runs_stay_small_and_rewind_cleanly() -> None:
     assert len(trace._events) < 12                           # old spikes are forgotten
     # Spikes never overlap: each starts after the previous one ended plus the gap.
     events = trace._events
-    for (start_a, _size, width_a), (start_b, _s, _w) in zip(events, events[1:]):
-        assert start_b >= start_a + trace._width(width_a) + logo.MIN_GAP - 1e-9
+    for event_a, event_b in zip(events, events[1:]):
+        assert event_b[0] >= event_a[0] + trace._width(event_a) + logo.MIN_GAP - 1e-9
     assert trace.polyline(0.0) == start                      # switching off shows the logo again
     period = 2.0 * (logo.X_END - logo.X_START)
     assert 0.0 <= trace.gradient_shift(1234.5) < period
@@ -113,7 +113,11 @@ def _different_pixels(a: QtGui.QImage, b: QtGui.QImage, tolerance: int = 48) -> 
     return count / float(a.width() * a.height())
 
 
-def test_still_frame_matches_the_static_icon_and_later_frames_differ(application) -> None:
+def test_still_frame_matches_the_static_icon_and_later_frames_differ(application, monkeypatch) -> None:
+    # The original look (one trace across the belly) must still reproduce the icon.
+    monkeypatch.setattr(logo, "HEADSET", False)
+    monkeypatch.setattr(logo, "EYE_SPARKLE", False)
+    monkeypatch.setattr(logo, "EXTRA_BLUSH", 0.0)
     widget = logo.AnimatedLogo(128, animated=False)
     still = _frame(widget)
 
@@ -161,14 +165,16 @@ def test_header_shows_the_mark_and_the_view_toggle_is_remembered(application, tm
 
         _logo_animation_enabled = npg.NeuroPyGuiNMainWindow._logo_animation_enabled
         _set_logo_animation = npg.NeuroPyGuiNMainWindow._set_logo_animation
-        _build_workspace_toolbar = npg.NeuroPyGuiNMainWindow._build_workspace_toolbar
+        _build_workspace_header = npg.NeuroPyGuiNMainWindow._build_workspace_header
 
         def _open_command_palette(self) -> None:
             pass
 
     shell = Shell()
     shell.settings = QtCore.QSettings(str(tmp_path / "prefs.ini"), QtCore.QSettings.IniFormat)
-    shell._build_workspace_toolbar()
+    shell.tabs = QtWidgets.QTabWidget(shell)
+    shell._build_workspace_header()
+    assert shell.tabs.cornerWidget(QtCore.Qt.TopLeftCorner) is shell.brand_logo.parentWidget()
     assert isinstance(shell.brand_logo, logo.AnimatedLogo)
     assert shell.brand_logo.is_animated()                    # on by default
 
@@ -245,7 +251,118 @@ def test_animated_readme_logo_is_current_and_self_contained() -> None:
     assert logo.STATIC_TRACE_PATH not in text                # the still trace is gone
     assert "prefers-reduced-motion" in text                  # stands still on request
     # One loop slides the tape by exactly the colour pattern's period.
-    assert maker.LOOP_LENGTH == 2.0 * (logo.X_END - logo.X_START)
+    from neuropyguin import splash
+
+    assert maker.LOOP_LENGTH == 2.0 * splash.HEADSET_REACH
     assert f"translateX(-{maker.LOOP_LENGTH:g}px)" in text
+    for animation in ("tape-out", "eye-blink", "beak-yawn", "breathe"):
+        assert f"@keyframes {animation}" in text             # spikes, blink, yawn, breathing
     # The README shows the animated file; the app keeps the static masters.
     assert "neuropyguin-logo-animated.svg" in (root / "README.md").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Face, headset, loading screen, icon
+# ---------------------------------------------------------------------------
+
+
+def test_the_penguin_blinks_yawns_and_breathes_on_schedule() -> None:
+    assert logo.eye_openness(0.0) == 1.0                     # still picture: eyes open
+    blink = logo.BLINK_TIMES[0]
+    assert logo.eye_openness(blink - 0.05) == 1.0
+    assert logo.eye_openness(blink + 0.4 * logo.BLINK_SECONDS) == pytest.approx(0.0)
+    assert logo.eye_openness(blink + logo.BLINK_SECONDS + 0.01) == 1.0
+    assert logo.eye_openness(blink + logo.BLINK_PERIOD + 0.4 * logo.BLINK_SECONDS) == pytest.approx(0.0)
+
+    assert logo.yawn_amount(100.0, None) == 0.0              # never asked to yawn
+    assert logo.yawn_amount(9.9, 10.0) == 0.0                # not yet
+    assert logo.yawn_amount(10.0 + logo.YAWN_SECONDS / 2.0, 10.0) == 1.0
+    assert logo.yawn_amount(10.0 + logo.YAWN_SECONDS + 0.1, 10.0) == 0.0     # one yawn only
+    assert logo.yawn_amount(10.0 + 14.0 + logo.YAWN_SECONDS / 2.0, 10.0, 14.0) == 1.0   # and again
+
+    assert logo.breath_scale(0.0) == 1.0
+    assert logo.breath_scale(logo.BREATH_SECONDS / 2.0) == pytest.approx(1.0 + logo.BREATH_AMOUNT)
+
+
+def test_headset_traces_leave_the_ear_cups_and_travel_outwards() -> None:
+    left, right = logo.make_headset_tapes()
+    reach, scale = logo.HEADSET_REACH, logo.HEADSET_SPIKE_SCALE
+    still = left.outward(0.0, reach, scale)
+    assert still[0] == (0.0, 0.0) and still[-1][0] == reach and still[-1][1] == pytest.approx(0.0)
+    assert max(abs(height) for _d, height in still) > 20.0   # the still picture shows a spike
+    assert left.outward(3.0, reach, scale) == logo.make_headset_tapes()[0].outward(3.0, reach, scale)
+    assert left.outward(3.0, reach, scale) != right.outward(3.0, reach, scale)     # two recordings
+
+    def trough(points):
+        return max(points, key=lambda point: point[1])[0]
+
+    # The same spike is further from the ear cup a moment later.
+    early, late = left.outward(0.0, 400.0, 1.0), left.outward(0.5, 400.0, 1.0)
+    assert trough(late) == pytest.approx(trough(early) + 0.5 * logo.OUTWARD_SPEED, abs=1.0)
+    tallest = max(abs(dy) for _dx, dy in logo.SPIKE_WAVEFORM) * scale
+    for t in (0.0, 1.3, 47.0, 3600.0):
+        points = left.outward(t, reach, scale)
+        assert [d for d, _h in points] == sorted(d for d, _h in points)
+        assert points[0][1] == pytest.approx(0.0) and points[-1][1] == pytest.approx(0.0)
+        assert all(abs(height) <= tallest + 1e-6 for _d, height in points)
+
+
+def test_headset_frames_render_and_change(application) -> None:
+    widget = logo.AnimatedLogo(128, animated=False)
+    widget.yawn_after = 10.0
+    still = _frame(widget)
+    widget.set_phase(logo.BLINK_TIMES[0] + 0.4 * logo.BLINK_SECONDS)
+    blinking = _frame(widget)
+    widget.set_phase(10.0 + logo.YAWN_SECONDS / 2.0)
+    yawning = _frame(widget)
+    assert _different_pixels(still, blinking) > 0.002
+    assert _different_pixels(still, yawning) > 0.005
+    widget.set_phase(0.0)
+    assert _different_pixels(still, _frame(widget)) == 0.0   # back to the same still picture
+    widget.deleteLater()
+
+
+def test_loading_screen_geometry_and_quiet_fallbacks(monkeypatch) -> None:
+    from neuropyguin import splash
+
+    text = (Path(splash.__file__).parent / "assets" / "neuropyguin-logo.svg").read_text(encoding="utf-8")
+    assert f'viewBox="0 0 {splash.LOGO_WIDTH:g} {splash.LOGO_HEIGHT:g}"' in text
+    assert text.count(splash._PENGUIN_GROUP_OPEN) == 1
+    assert f"translate({splash.PENGUIN_OFFSET[0]:g} {splash.PENGUIN_OFFSET[1]:g})" in splash._PENGUIN_GROUP_OPEN
+    stripped, found = logo.strip_static_trace(text)
+    assert found and logo.STATIC_TRACE_PATH not in stripped
+
+    # No screen (tests, servers) or switched off: nothing is started, nothing fails.
+    monkeypatch.setattr(splash, "_PROCESS", None)
+    monkeypatch.setattr(splash, "_TRIED", False)
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    assert splash.start() is False and not splash.is_running()
+    monkeypatch.delenv("QT_QPA_PLATFORM")
+    monkeypatch.setenv(splash.DISABLE_ENV, "1")
+    assert splash.start() is False
+    splash.close()                                           # closing nothing is fine
+
+    # A helper that cannot be launched means "use the still picture", not a crash.
+    monkeypatch.delenv(splash.DISABLE_ENV)
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("no such program")
+
+    monkeypatch.setattr(splash.subprocess, "Popen", refuse)
+    assert splash.start() is False
+    assert splash.start() is False                           # and it is not tried twice
+
+
+def test_windows_icon_file_matches_the_svg_master(application) -> None:
+    from neuropyguin import app as npg
+
+    icon = QtGui.QIcon(str(npg.WINDOWS_APP_ICON_PATH))
+    sizes = sorted(size.width() for size in icon.availableSizes())
+    assert sizes == [16, 24, 32, 48, 64, 128, 256]
+    from_file = icon.pixmap(256, 256).toImage().convertToFormat(QtGui.QImage.Format_ARGB32)
+    master = QtGui.QImage(256, 256, QtGui.QImage.Format_ARGB32)
+    master.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(master)
+    QtSvg.QSvgRenderer(str(npg.SMALL_APP_ICON_PATH)).render(painter)
+    painter.end()
+    assert _different_pixels(from_file, master) < 0.01       # re-run install/prepare_icon.py if not
