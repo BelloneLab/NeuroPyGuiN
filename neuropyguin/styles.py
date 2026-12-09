@@ -50,6 +50,7 @@ _LIGHT_THEME = {
     "dropzone_bg": "#f8fbff",
     "dropzone_border": "#c7d9f5",
     "menu_hover": "#ebf2fc",
+    "danger": "#c2413b",
 }
 
 _DARK_THEME = {
@@ -88,6 +89,7 @@ _DARK_THEME = {
     "dropzone_bg": "#141d28",
     "dropzone_border": "#345277",
     "menu_hover": "#223042",
+    "danger": "#f07a72",
 }
 
 
@@ -672,6 +674,21 @@ QFrame[stepCard="true"][stepOn="false"] {
 QFrame[stepCard="true"][stepFlash="true"] {
     border: 1px solid %(border_focus)s;
     background: %(primary_tint)s;
+}
+QFrame[stepCard="true"][stepDragging="true"] {
+    background: %(primary_tint)s;
+    border: 1px dashed %(border_focus)s;
+}
+QLabel[stepGhost="true"] {
+    background: transparent;
+    border: 2px solid %(border_focus)s;
+    border-radius: 11px;
+}
+QLabel[stepGhost="true"][stepBlocked="true"] {
+    border-color: %(danger)s;
+}
+QLabel[stepGrip="true"] {
+    background: transparent;
 }
 QFrame[stepCard="true"] QCheckBox {
     font-weight: 600;

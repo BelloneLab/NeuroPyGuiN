@@ -1156,8 +1156,8 @@ class PreprocessingTab(QtWidgets.QWidget):
         steps_box.setProperty("settingsSection", True)
         steps_layout = QtWidgets.QVBoxLayout(steps_box)
         steps_hint = QtWidgets.QLabel(
-            "Tick the steps to run for every queued recording, and use the arrows to set the order the "
-            "steps after sorting run in. Locked steps keep their place because every later step reads "
+            "Tick the steps to run for every queued recording. Drag a card by its handle (or use the "
+            "arrows) to set the order the steps after sorting run in; Esc cancels a drag. Locked steps keep their place because every later step reads "
             "their output. The gear opens a step's settings."
         )
         steps_hint.setObjectName("SectionHint")

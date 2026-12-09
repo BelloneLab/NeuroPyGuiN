@@ -9,10 +9,17 @@ The Preprocessing tab shows one card per pipeline step:
 * The checkbox is the tab's existing ``ck_*`` checkbox, re-hosted inside the
   card, so saving, restoring and building the run config keep working
   unchanged.
-* The arrows move the step up or down. Steps whose place is fixed show a lock
-  instead (the reason is in its tooltip); moves that would break an ordering
-  rule are disabled with the reason as tooltip. All rules live in
-  :mod:`neuropyguin.pipeline_order`, shared with the CLI and the worker.
+* Movable cards can be dragged (by the grip on the left, the badge, the
+  description or the card background) and dropped at a new place. The card
+  being dragged follows the mouse as a lifted copy, the others open a gap
+  where it would land, and a drop that would break an ordering rule is
+  refused: the gap stays at the last allowed place, the lifted copy turns
+  red and a tooltip says why. Esc cancels the drag.
+* The arrows (and Alt+Up / Alt+Down) move the step one place, for keyboard
+  users. Steps whose place is fixed show a lock instead (the reason is in its
+  tooltip); moves that would break an ordering rule are disabled with the
+  reason as tooltip. All rules live in :mod:`neuropyguin.pipeline_order`,
+  shared with the CLI and the worker.
 * The gear asks the tab to open that step's settings.
 
 :class:`StepSettingsDialog` edits a few existing widgets through mirrored
@@ -34,8 +41,10 @@ from .pipeline_order import (
     LOCK_REASONS,
     LOCKED_STEPS,
     can_move_step,
+    can_place_step,
     move_step,
     normalize_step_order,
+    place_step,
 )
 
 
@@ -150,6 +159,21 @@ def _tool_button(prop: str, tooltip: str, parent: QtWidgets.QWidget) -> QtWidget
     return button
 
 
+def _grip_label(parent: QtWidgets.QWidget) -> QtWidgets.QLabel:
+    """The six-dot drag handle shown at the left of a movable card.
+
+    A plain label (labels ignore mouse presses), so a press on it reaches the
+    card, which runs the drag.
+    """
+    grip = QtWidgets.QLabel(parent)
+    grip.setProperty("stepGrip", True)
+    grip.setFixedSize(14, 24)
+    grip.setAlignment(QtCore.Qt.AlignCenter)
+    grip.setCursor(QtCore.Qt.OpenHandCursor)
+    grip.setToolTip("Drag to change when this step runs")
+    return grip
+
+
 # ---------------------------------------------------------------------------
 # One card
 # ---------------------------------------------------------------------------
@@ -160,6 +184,11 @@ class PipelineStepCard(QtWidgets.QFrame):
 
     moveRequested = QtCore.Signal(str, int)
     settingsRequested = QtCore.Signal(str)
+    #: Drag protocol, run by the board: start (key, global press point),
+    #: move (key, global mouse point), finish (key).
+    dragStarted = QtCore.Signal(str, QtCore.QPoint)
+    dragMoved = QtCore.Signal(str, QtCore.QPoint)
+    dragFinished = QtCore.Signal(str)
 
     def __init__(self, spec: StepCardSpec, parent: Optional[QtWidgets.QWidget] = None) -> None:
         super().__init__(parent)
@@ -172,8 +201,17 @@ class PipelineStepCard(QtWidgets.QFrame):
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
 
         row = QtWidgets.QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 6, 6)
-        row.setSpacing(10)
+        row.setContentsMargins(6, 6, 6, 6)
+        row.setSpacing(8)
+
+        # Drag handle (movable cards) or an equal gap (locked cards), so the
+        # badges of all cards line up.
+        self.grip: Optional[QtWidgets.QLabel] = None
+        if self.locked:
+            row.addSpacing(14)
+        else:
+            self.grip = _grip_label(self)
+            row.addWidget(self.grip, 0, QtCore.Qt.AlignVCenter)
 
         # Run-order badge (1, 2, 3...).
         self.badge = QtWidgets.QLabel("", self)
@@ -235,11 +273,16 @@ class PipelineStepCard(QtWidgets.QFrame):
             self.setToolTip(spec.no_settings_tip)
 
         spec.checkbox.toggled.connect(self._sync_enabled_look)
+        # Mouse-drag bookkeeping: where the left button went down (global),
+        # and whether the move past the drag distance has started a drag.
+        self._press_global: Optional[QtCore.QPoint] = None
+        self._dragging = False
         self._flash_timer = QtCore.QTimer(self)
         self._flash_timer.setSingleShot(True)
         self._flash_timer.setInterval(650)
         self._flash_timer.timeout.connect(lambda: self._set_flash(False))
         self._sync_enabled_look(spec.checkbox.isChecked())
+        self.refresh_icons()
 
     # -- appearance ---------------------------------------------------------
 
@@ -254,11 +297,68 @@ class PipelineStepCard(QtWidgets.QFrame):
             self.refresh_icons()
 
     def refresh_icons(self) -> None:
-        """Load every tool-button icon for the current theme."""
+        """Load every tool-button icon (and the grip) for the current theme."""
         for button in self.findChildren(QtWidgets.QToolButton):
             stem = button.property("iconStem")
             if stem:
                 button.setIcon(_theme_icon(button, str(stem)))
+        if self.grip is not None:
+            self.grip.setPixmap(_theme_icon(self.grip, "grip").pixmap(QtCore.QSize(14, 14), self.devicePixelRatioF()))
+
+    # -- dragging -------------------------------------------------------------
+    #
+    # Presses on the checkbox and the tool buttons are consumed by those
+    # widgets; presses on the grip, badge, hint or card background land here.
+    # Qt keeps sending the mouse to the pressed widget until release, even
+    # while the board re-stacks the cards, so the card relays the whole
+    # gesture to the board through its drag signals.
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802 - Qt override
+        if event.button() == QtCore.Qt.LeftButton:
+            self._press_global = event.globalPosition().toPoint()
+            self._dragging = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802 - Qt override
+        if self._press_global is None or not (event.buttons() & QtCore.Qt.LeftButton):
+            super().mouseMoveEvent(event)
+            return
+        point = event.globalPosition().toPoint()
+        if not self._dragging:
+            if (point - self._press_global).manhattanLength() < QtWidgets.QApplication.startDragDistance():
+                return
+            if self.locked:
+                # Say why instead of silently ignoring the gesture.
+                QtWidgets.QToolTip.showText(point, "Fixed place: " + LOCK_REASONS.get(self.key, ""), self)
+                self._press_global = None
+                return
+            self._dragging = True
+            self.dragStarted.emit(self.key, self._press_global)
+        self.dragMoved.emit(self.key, point)
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802 - Qt override
+        was_dragging = self._dragging and event.button() == QtCore.Qt.LeftButton
+        self._press_global = None
+        self._dragging = False
+        if was_dragging:
+            self.dragFinished.emit(self.key)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def set_dragging(self, on: bool) -> None:
+        """Show the card as the empty slot it will drop into (or normal again)."""
+        self.setProperty("stepDragging", bool(on))
+        _repolish(self)
+        if on:
+            effect = QtWidgets.QGraphicsOpacityEffect(self)
+            effect.setOpacity(0.35)
+            self.setGraphicsEffect(effect)
+        else:
+            self.setGraphicsEffect(None)
 
     def set_position(self, number: int) -> None:
         """Show the card's place in the run order."""
@@ -297,6 +397,19 @@ class PipelineStepCard(QtWidgets.QFrame):
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _DragState:
+    """What the board remembers while a card is dragged."""
+
+    key: str
+    origin: List[str]                     # order before the drag (Esc restores it)
+    grab_dy: int                          # mouse offset from the card's top edge
+    ghost: QtWidgets.QLabel               # the lifted copy following the mouse
+    blocked: bool = False                 # place under the copy breaks a rule
+    reason: str = ""                      # why, while blocked
+    last_global: Optional[QtCore.QPoint] = None
+
+
 class PipelineStepBoard(QtWidgets.QWidget):
     """Vertical list of :class:`PipelineStepCard` kept in a valid run order."""
 
@@ -318,9 +431,19 @@ class PipelineStepBoard(QtWidgets.QWidget):
             card = PipelineStepCard(spec, self)
             card.moveRequested.connect(self.move)
             card.settingsRequested.connect(self.settingsRequested)
+            card.dragStarted.connect(self._drag_start)
+            card.dragMoved.connect(self._drag_move)
+            card.dragFinished.connect(self._drag_finish)
             self._cards[spec.key] = card
         self._order: List[str] = []
         self.set_order(order)
+
+        # Drag state (None when no drag is running).
+        self._drag: Optional[_DragState] = None
+        # Auto-scroll of the enclosing scroll area while dragging near its edge.
+        self._scroll_timer = QtCore.QTimer(self)
+        self._scroll_timer.setInterval(30)
+        self._scroll_timer.timeout.connect(self._autoscroll_tick)
 
     # -- queries ------------------------------------------------------------
 
@@ -351,6 +474,183 @@ class PipelineStepBoard(QtWidgets.QWidget):
         self._cards[key].flash()
         self.orderChanged.emit(self.order())
         return True
+
+    def is_dragging(self) -> bool:
+        """True while a card is being dragged."""
+        return self._drag is not None
+
+    def cancel_drag(self) -> None:
+        """Abort a running drag and put the order back as it was."""
+        if self._drag is None:
+            return
+        key, origin = self._drag.key, self._drag.origin
+        self._order = list(origin)
+        self._end_drag()
+        self._relayout()
+        self._cards[key].flash()
+
+    # -- drag and drop --------------------------------------------------------
+
+    def _drag_start(self, key: str, press_global: QtCore.QPoint) -> None:
+        """Lift ``key``: a floating copy follows the mouse, the card becomes the slot."""
+        if self._drag is not None or key not in self._cards:
+            return
+        card = self._cards[key]
+        ghost = QtWidgets.QLabel(self)
+        ghost.setProperty("stepGhost", True)
+        ghost.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        ghost.setPixmap(card.grab())
+        ghost.setFixedSize(card.size())  # same pixmap size as the card
+        shadow = QtWidgets.QGraphicsDropShadowEffect(ghost)
+        shadow.setBlurRadius(18)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QtGui.QColor(0, 0, 0, 90))
+        ghost.setGraphicsEffect(shadow)
+        ghost.move(card.pos())
+        ghost.show()
+        ghost.raise_()
+        self._drag = _DragState(
+            key=key,
+            origin=list(self._order),
+            grab_dy=card.mapFromGlobal(press_global).y(),
+            ghost=ghost,
+        )
+        card.set_dragging(True)
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.ClosedHandCursor)
+        QtWidgets.QApplication.instance().installEventFilter(self)
+        self._scroll_timer.start()
+
+    def _drag_move(self, key: str, point_global: QtCore.QPoint) -> None:
+        """Follow the mouse and open the gap at the nearest allowed place."""
+        drag = self._drag
+        if drag is None or key != drag.key:
+            return
+        drag.last_global = QtCore.QPoint(point_global)
+        ghost = drag.ghost
+        y = self.mapFromGlobal(point_global).y() - drag.grab_dy
+        y = max(0, min(y, self.height() - ghost.height()))
+        ghost.move(self._cards[key].x(), y)
+
+        # Target slot: how many other cards have their middle above the
+        # middle of the lifted copy. The gap moving shifts the others away
+        # from the copy, so the choice does not flicker at the boundary.
+        middle = y + ghost.height() / 2.0
+        others = [k for k in self._order if k != key]
+        index = sum(1 for k in others if self._cards[k].geometry().center().y() < middle)
+        allowed, reason = can_place_step(self._order, key, index)
+        target = index
+        if not allowed:
+            # Fast drags can jump several slots at once: put the gap at the
+            # allowed slot closest to the mouse (walking back toward the
+            # card's current place, which is always allowed).
+            here = self._order.index(key)
+            walk = range(index, here, -1) if index > here else range(index, here)
+            target = next((i for i in walk if can_place_step(self._order, key, i)[0]), here)
+        new_order = [k for k in place_step(self._order, key, target) if k in self._cards]
+        if new_order != self._order:
+            self._order = new_order
+            self._relayout()
+            self._layout.activate()
+            self._refresh_ghost()
+        self._set_drop_blocked(not allowed, reason, point_global)
+
+    def _refresh_ghost(self) -> None:
+        """Re-photograph the dragged card so the lifted copy shows its new number."""
+        drag = self._drag
+        if drag is None:
+            return
+        card = self._cards[drag.key]
+        card.set_dragging(False)
+        drag.ghost.setPixmap(card.grab())
+        card.set_dragging(True)
+
+    def _drag_finish(self, key: str) -> None:
+        """Drop: keep the order shown, tell listeners if it changed."""
+        drag = self._drag
+        if drag is None or key != drag.key:
+            return
+        changed = self._order != drag.origin
+        self._end_drag()
+        self._relayout()
+        self._cards[key].flash()
+        if changed:
+            self.orderChanged.emit(self.order())
+
+    def _set_drop_blocked(self, blocked: bool, reason: str, point_global: QtCore.QPoint) -> None:
+        """Turn the lifted copy red and explain when the place under it is not allowed."""
+        drag = self._drag
+        if drag is None:
+            return
+        if blocked != drag.blocked:
+            drag.blocked = blocked
+            drag.ghost.setProperty("stepBlocked", blocked)
+            _repolish(drag.ghost)
+            QtWidgets.QApplication.changeOverrideCursor(
+                QtCore.Qt.ForbiddenCursor if blocked else QtCore.Qt.ClosedHandCursor
+            )
+        drag.reason = reason if blocked else ""
+        if blocked:
+            QtWidgets.QToolTip.showText(point_global, reason, self)
+        else:
+            QtWidgets.QToolTip.hideText()
+
+    def _end_drag(self) -> None:
+        """Remove the lifted copy, the cursor and the key filter."""
+        drag = self._drag
+        if drag is None:
+            return
+        self._drag = None
+        self._scroll_timer.stop()
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        QtWidgets.QApplication.restoreOverrideCursor()
+        QtWidgets.QToolTip.hideText()
+        drag.ghost.hide()
+        drag.ghost.deleteLater()
+        self._cards[drag.key].set_dragging(False)
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802
+        """Esc cancels a running drag (installed on the app only while dragging)."""
+        if (
+            self._drag is not None
+            and event.type() == QtCore.QEvent.KeyPress
+            and event.key() == QtCore.Qt.Key_Escape
+        ):
+            self.cancel_drag()
+            return True
+        return super().eventFilter(watched, event)
+
+    def _scroll_area(self) -> Optional[QtWidgets.QScrollArea]:
+        """The scroll area the board sits in, if any."""
+        widget = self.parentWidget()
+        while widget is not None:
+            if isinstance(widget, QtWidgets.QScrollArea):
+                return widget
+            widget = widget.parentWidget()
+        return None
+
+    def _autoscroll_tick(self) -> None:
+        """Scroll when the mouse is held near the top or bottom edge while dragging."""
+        drag = self._drag
+        area = self._scroll_area()
+        if drag is None or area is None or drag.last_global is None:
+            return
+        viewport = area.viewport()
+        y = viewport.mapFromGlobal(drag.last_global).y()
+        edge = 32
+        if y < edge:
+            step = -max(2, (edge - y) // 2)
+        elif y > viewport.height() - edge:
+            step = max(2, (y - viewport.height() + edge) // 2)
+        else:
+            return
+        bar = area.verticalScrollBar()
+        before = bar.value()
+        bar.setValue(before + int(step))
+        if bar.value() != before:
+            # The board moved under a still mouse: re-run the hit test.
+            self._drag_move(drag.key, drag.last_global)
 
     def _relayout(self) -> None:
         """Re-stack the cards in order and refresh badges and arrows."""

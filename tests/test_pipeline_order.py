@@ -14,9 +14,11 @@ from neuropyguin.pipeline_order import (
     LOCKED_STEPS,
     MOVABLE_STEPS,
     can_move_step,
+    can_place_step,
     format_step_order,
     move_step,
     normalize_step_order,
+    place_step,
     runnable_order,
     step_order_problems,
     step_runs_before,
@@ -76,6 +78,27 @@ def test_moves_respect_locks_bounds_and_rules() -> None:
     assert moved.index("slay") < moved.index("pybombcell")
     assert move_step(order, "kilosort", +1) == order  # illegal moves change nothing
     assert step_runs_before(moved, "slay", "pybombcell") is True
+
+
+def test_drop_placement_respects_locks_and_rules() -> None:
+    order = list(DEFAULT_STEP_ORDER)
+    # Drop SLAy right after Noise Templates (index 5 in the full order).
+    dropped = place_step(order, "slay", 5)
+    assert dropped == list(LOCKED_STEPS) + [
+        "noise_templates", "slay", "mean_waveforms", "quality_metrics", "tprime", "pybombcell"
+    ]
+    # Past the end means "last"; locked steps and the locked head refuse.
+    assert place_step(order, "tprime", 99)[-1] == "tprime"
+    assert can_place_step(order, "kilosort", 6)[0] is False
+    allowed, reason = can_place_step(order, "pybombcell", 2)
+    assert allowed is False and "fixed" in reason
+    # Above Noise Templates would break the rule: refused with the reason.
+    allowed, reason = can_place_step(order, "slay", 4)
+    assert allowed is False and "Noise Templates" in reason
+    assert place_step(order, "slay", 4) == order
+    # Noise Templates may not sink below SLAy either.
+    assert can_place_step(order, "noise_templates", 9)[0] is False
+    assert can_place_step(order, "noise_templates", 8)[0] is True
 
 
 def test_runnable_order_keeps_only_enabled_steps() -> None:
@@ -286,3 +309,100 @@ def test_config_json_is_strict_and_round_trips_nan_thresholds(tmp_path: Path) ->
     assert math.isnan(cfg.pybombcell_settings["ss_min"]) and cfg.pybombcell_settings["minAmplitude"] == 33
     text = json.dumps(config_as_dict(cfg), allow_nan=False)  # strict JSON: would raise on NaN
     assert json.loads(text)["pybombcell_settings"]["ss_min"] == "__NaN__"
+
+
+# ---------------------------------------------------------------------------
+# Drag and drop on the board (real mouse events)
+# ---------------------------------------------------------------------------
+
+
+def _mouse(widget, kind, local, buttons):
+    """Send a mouse event with an explicit button state (QTest.mouseMove does not)."""
+    from PySide6 import QtGui
+
+    local = QtCore.QPointF(local)
+    global_pos = QtCore.QPointF(widget.mapToGlobal(local.toPoint()))
+    button = QtCore.Qt.LeftButton if kind != QtCore.QEvent.MouseMove else QtCore.Qt.NoButton
+    event = QtGui.QMouseEvent(kind, local, global_pos, button, buttons, QtCore.Qt.NoModifier)
+    QtWidgets.QApplication.sendEvent(widget, event)
+
+
+def _board(application):
+    """A shown board with one card per step (plain checkboxes)."""
+    specs = [
+        cards.StepCardSpec(key, QtWidgets.QCheckBox(key), f"{key} step", settings_tip="")
+        for key in DEFAULT_STEP_ORDER
+    ]
+    board = cards.PipelineStepBoard(specs)
+    board.resize(520, 700)
+    board.show()
+    board._layout.activate()
+    application.processEvents()
+    return board
+
+
+def _drag_card(board, key, to_key, *, release=True, below=False):
+    """Press on ``key``'s grip, drag over ``to_key``'s card, optionally release."""
+    card = board.card(key)
+    grip = card.grip.geometry().center()
+    _mouse(card, QtCore.QEvent.MouseButtonPress, grip, QtCore.Qt.LeftButton)
+    target = board.card(to_key).geometry()
+    y = target.bottom() - 2 if below else target.top() + 2
+    for step in range(1, 9):  # several moves, like a real hand
+        start = card.mapTo(board, grip)
+        point = QtCore.QPoint(start.x(), start.y() + (y - start.y()) * step // 8)
+        _mouse(card, QtCore.QEvent.MouseMove, card.mapFrom(board, point), QtCore.Qt.LeftButton)
+    if release:
+        _mouse(card, QtCore.QEvent.MouseButtonRelease, card.mapFrom(board, QtCore.QPoint(grip.x(), y)), QtCore.Qt.NoButton)
+
+
+def test_dragging_a_card_reorders_and_reports_once(application) -> None:
+    board = _board(application)
+    seen = []
+    board.orderChanged.connect(seen.append)
+    assert board.card("slay").grip is not None and board.card("kilosort").grip is None
+
+    _drag_card(board, "slay", "mean_waveforms")
+    order = board.order()
+    assert order.index("noise_templates") < order.index("slay") < order.index("mean_waveforms")
+    assert not board.is_dragging()
+    assert seen == [order]  # one signal per drop, not one per preview step
+    assert board.card("slay").graphicsEffect() is None
+    board.close()
+
+
+def test_blocked_drop_explains_and_esc_cancels(application) -> None:
+    board = _board(application)
+    seen = []
+    board.orderChanged.connect(seen.append)
+
+    # Dragging SLAy onto the locked head: the slot stops under Noise Templates.
+    _drag_card(board, "slay", "kilosort", release=False)
+    assert board.is_dragging()
+    assert board._drag.blocked and board._drag.reason
+    preview = board.order()
+    assert preview.index("slay") == preview.index("noise_templates") + 1
+
+    # Esc puts everything back and emits nothing.
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(board, QtCore.Qt.Key_Escape)
+    assert not board.is_dragging()
+    assert board.order() == list(DEFAULT_STEP_ORDER)
+    assert seen == []
+    # The release that follows the cancelled drag is harmless.
+    _mouse(board.card("slay"), QtCore.QEvent.MouseButtonRelease, QtCore.QPoint(5, 5), QtCore.Qt.NoButton)
+    assert board.order() == list(DEFAULT_STEP_ORDER) and seen == []
+    board.close()
+
+
+def test_locked_cards_do_not_drag(application) -> None:
+    board = _board(application)
+    _drag_card(board, "slay", "slay")  # no-op drag: order unchanged
+    card = board.card("kilosort")
+    _mouse(card, QtCore.QEvent.MouseButtonPress, QtCore.QPoint(20, 10), QtCore.Qt.LeftButton)
+    _mouse(card, QtCore.QEvent.MouseMove, QtCore.QPoint(20, 200), QtCore.Qt.LeftButton)
+    assert not board.is_dragging()
+    _mouse(card, QtCore.QEvent.MouseButtonRelease, QtCore.QPoint(20, 200), QtCore.Qt.NoButton)
+    assert board.order() == list(DEFAULT_STEP_ORDER)
+    board.close()

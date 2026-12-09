@@ -210,6 +210,44 @@ def move_step(order: Sequence[str], step: str, delta: int) -> List[str]:
     return current
 
 
+def can_place_step(order: Sequence[str], step: str, index: int) -> Tuple[bool, str]:
+    """Whether ``step`` may be dropped at position ``index`` of ``order``.
+
+    Drag-and-drop counterpart of :func:`can_move_step`: ``index`` is the
+    0-based place the step would take in the resulting order (indices past
+    the end mean "last"). Returns ``(allowed, reason)``; ``reason`` explains a
+    refusal (or is empty). ``order`` is normalized first.
+    """
+    current = normalize_step_order(order)
+    if step not in current:
+        return False, f"Unknown step {step!r}."
+    if step in LOCKED_STEPS:
+        return False, LOCK_REASONS.get(step, "This step has a fixed place.")
+    if int(index) < len(LOCKED_STEPS):
+        return False, "The steps above are fixed: CatGT, Kilosort and postprocessing always run first."
+    others = [name for name in current if name != step]
+    index = min(int(index), len(others))
+    candidate = others[:index] + [step] + others[index:]
+    for first, later, reason in ORDER_RULES:
+        if candidate.index(first) > candidate.index(later):
+            return False, reason
+    return True, ""
+
+
+def place_step(order: Sequence[str], step: str, index: int) -> List[str]:
+    """Return a new order with ``step`` dropped at position ``index``, if allowed.
+
+    An illegal drop returns the normalized order unchanged.
+    """
+    current = normalize_step_order(order)
+    allowed, _reason = can_place_step(current, step, index)
+    if not allowed:
+        return current
+    others = [name for name in current if name != step]
+    index = min(int(index), len(others))
+    return others[:index] + [step] + others[index:]
+
+
 def format_step_order(order: StepOrderInput) -> str:
     """Comma-separated normalized order, the form stored in QSettings."""
     return ",".join(normalize_step_order(order))

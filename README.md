@@ -59,8 +59,10 @@ friends while you get a coffee. Recorded the same neurons across several session
 across days.
 
 **Steps are cards you can reorder.** *Settings > Pipeline steps* shows one card per
-step: tick it to run it, use the arrows (or Alt+Up / Alt+Down) to change when it runs,
-and click its gear for that step's settings. CatGT, Kilosort and Kilosort
+step: tick it to run it, drag it by its handle to change when it runs (the arrows, or
+Alt+Up / Alt+Down, do the same from the keyboard; Esc cancels a drag), and click its gear
+for that step's settings. A drop the rules forbid turns the card red, says why, and
+leaves it at the closest allowed place. CatGT, Kilosort and Kilosort
 postprocessing are locked at the top (a padlock says why), because every later step
 reads the files they write. The rest can run in any order, with one rule: Noise
 Templates must come before SLAy, since it looks templates up by cluster id and SLAy
